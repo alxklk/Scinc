@@ -27,6 +27,7 @@
 #ifdef SCGL_USER_SIDE
 
 typedef float* FLOATV;
+typedef float* FLOATOUT;   // a float array the call writes into
 #ifdef __SCINC__
 // The library's path, relative to the program's folder: a program elsewhere
 // defines SCGL_DL before including this, e.g. "../opengl/scgl_dl".
@@ -104,6 +105,11 @@ typedef float* FLOATV;
 #define GL_BLEND                 0x0BE2
 #define GL_TEXTURE_2D            0x0DE1
 #define GL_MULTISAMPLE           0x809D
+#define GL_STENCIL_TEST          0x0B90
+// stencil operations (glStencilOp) and the comparisons not listed below
+#define GL_KEEP                  0x1E00
+#define GL_INVERT                0x150A
+#define GL_NOTEQUAL              0x0205
 #define GL_VERTEX_PROGRAM_POINT_SIZE 0x8642  // gl_PointSize from the vertex shader
 #define GL_POINT_SPRITE          0x8861   // points rasterised as sprites with gl_PointCoord
 #define GL_POLYGON_OFFSET_LINE   0x2A02
@@ -203,6 +209,7 @@ typedef float* FLOATV;
 #else  // native side (compiled into scgl_dl.so by scgl_dl.cpp)
 
 typedef const double* FLOATV;
+typedef double* FLOATOUT;
 #define WRAP(rettype, name, args, ...) extern "C" EXPORT int name##_wrapper(ScincVM* s, void*){ScincBoundCall(s,+[]args ->rettype __VA_ARGS__);return 0;}
 
 #endif
@@ -227,6 +234,9 @@ WRAP(int,    glwPoll,        (), {return glw_poll();})
 WRAP(void,   glwSwap,        (), {glw_swap();})
 WRAP(void,   glwDone,        (), {glw_done();})
 WRAP(double, glwTime,        (), {return glw_time();})
+// A different number on every run, to seed a random generator (glwTime
+// starts at 0 with the window, so it gives the same seed each time).
+WRAP(int,    glwRandomSeed,  (), {Uint64 v = SDL_GetPerformanceCounter() * 0x9E3779B97F4A7C15ull; return (int)((v >> 33) & 0x7fffffff);})
 WRAP(void,   glwSetTitle,    (char* title), {glw_set_title(title);})
 WRAP(void,   glwSwapInterval,(int n), {glw_swap_interval(n);})
 // Drawable size in pixels; glwResized() returns 1 once after every resize
@@ -280,6 +290,11 @@ WRAP(void, glDepthFunc,   (int func), {glDepthFunc(func);})
 WRAP(void, glDepthMask,   (int flag), {glDepthMask(flag);})
 WRAP(void, glBlendFunc,   (int sf, int df), {glBlendFunc(sf, df);})
 WRAP(void, glBlendEquation,(int mode), {p_glBlendEquation(mode);})
+WRAP(void, glColorMask,   (int r, int g, int b, int a), {glColorMask(r, g, b, a);})
+WRAP(void, glStencilFunc, (int func, int ref, int mask), {glStencilFunc(func, ref, mask);})
+WRAP(void, glStencilOp,   (int sfail, int zfail, int zpass), {glStencilOp(sfail, zfail, zpass);})
+WRAP(void, glStencilMask, (int mask), {glStencilMask(mask);})
+WRAP(void, glClearStencil,(int s), {glClearStencil(s);})
 WRAP(void, glHint,        (int target, int mode), {glHint(target, mode);})
 WRAP(void, glPolygonOffset, (float factor, float units), {glPolygonOffset(factor, units);})
 WRAP(void, glLineWidth,   (float w), {glLineWidth(w);})
@@ -363,6 +378,20 @@ WRAP(void, glwTexImage2D, (int w, int h, int* pixels), {glTexImage2D(GL_TEXTURE_
 WRAP(void, glwTexSubImage2D, (int x, int y, int w, int h, int* pixels, int offset), {glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, w, h, GL_BGRA, GL_UNSIGNED_BYTE, pixels + offset);})
 // the texture unit the next glBindTexture goes to: GL_TEXTURE0+n (GL 1.3)
 WRAP(void, glActiveTexture,   (int unit), {p_glActiveTexture(unit);})
+
+// ============================ render to texture (GL 3.0 FBOs) ===========
+// glwFloatTexture makes a w*h texture of 4 floats per texel (GL_RGBA32F,
+// zero filled, clamped; filter GL_NEAREST or GL_LINEAR) - room for
+// simulation state that 8-bit colours cannot hold. glwTextureFramebuffer
+// wraps a texture as a render target; glwBindFramebuffer(fb) sends drawing
+// there (set glViewport to the texture size), glwBindFramebuffer(0) back to
+// the window. glwReadPixelsF reads w*h texels of the bound framebuffer into
+// out as 4 floats each, rows bottom-up.
+WRAP(int,  glwFloatTexture,    (int w, int h, int filter), {return glw_float_texture(w, h, filter);})
+WRAP(int,  glwTextureFramebuffer,(int tex), {return glw_texture_framebuffer(tex);})
+WRAP(void, glwBindFramebuffer, (int fb), {if(glw_fbo_ok) p_glBindFramebuffer(GL_FRAMEBUFFER, fb);})
+WRAP(void, glwDeleteFramebuffer,(int fb), {GLuint f = fb; if(glw_fbo_ok) p_glDeleteFramebuffers(1, &f);})
+WRAP(void, glwReadPixelsF,     (int x, int y, int w, int h, FLOATOUT out), {glw_read_pixels_f(x, y, w, h, out);})
 
 // ============================ shaders (GLSL, OpenGL 2.0+) ===============
 // Build a program from GLSL source strings or from two files; returns the

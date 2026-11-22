@@ -184,6 +184,13 @@ PFNGLUNIFORMMATRIX4FVPROC    p_glUniformMatrix4fv;
 PFNGLBLENDEQUATIONPROC       p_glBlendEquation;
 PFNGLACTIVETEXTUREPROC       p_glActiveTexture;
 bool glw_shaders_ok = false;
+// framebuffer objects (GL 3.0 / ARB_framebuffer_object), loaded separately
+PFNGLGENFRAMEBUFFERSPROC        p_glGenFramebuffers;
+PFNGLDELETEFRAMEBUFFERSPROC     p_glDeleteFramebuffers;
+PFNGLBINDFRAMEBUFFERPROC        p_glBindFramebuffer;
+PFNGLFRAMEBUFFERTEXTURE2DPROC   p_glFramebufferTexture2D;
+PFNGLCHECKFRAMEBUFFERSTATUSPROC p_glCheckFramebufferStatus;
+bool glw_fbo_ok = false;
 
 template<typename T> bool LoadProc(T& fn, const char* name)
 {
@@ -219,6 +226,17 @@ bool LoadShaderProcs()
 	ok &= LoadProc(p_glUniformMatrix4fv, "glUniformMatrix4fv");
 	ok &= LoadProc(p_glBlendEquation, "glBlendEquation");
 	ok &= LoadProc(p_glActiveTexture, "glActiveTexture");
+	return ok;
+}
+
+bool LoadFboProcs()
+{
+	bool ok = true;
+	ok &= LoadProc(p_glGenFramebuffers, "glGenFramebuffers");
+	ok &= LoadProc(p_glDeleteFramebuffers, "glDeleteFramebuffers");
+	ok &= LoadProc(p_glBindFramebuffer, "glBindFramebuffer");
+	ok &= LoadProc(p_glFramebufferTexture2D, "glFramebufferTexture2D");
+	ok &= LoadProc(p_glCheckFramebufferStatus, "glCheckFramebufferStatus");
 	return ok;
 }
 
@@ -268,6 +286,7 @@ int glw_init(int w, int h, const char* title)
 	glw_shaders_ok = LoadShaderProcs();
 	if(!glw_shaders_ok)
 		printf("glwInit: OpenGL 2.0 shader functions are not available\n");
+	glw_fbo_ok = LoadFboProcs();
 	glw_quit = false;
 	glw_size_changed = true;
 	glw_t0 = SDL_GetPerformanceCounter();
@@ -600,6 +619,60 @@ int glw_save_bmp(const char* path)
 	int ok = SDL_SaveBMP(s, path) == 0 ? 1 : 0;
 	SDL_FreeSurface(s);
 	return ok;
+}
+
+// A w*h texture of 4 floats per texel (GL_RGBA32F), all zero, clamped at
+// the edges, filtered with 'filter' (GL_NEAREST or GL_LINEAR).
+int glw_float_texture(int w, int h, int filter)
+{
+	GLuint t = 0;
+	glGenTextures(1, &t);
+	glBindTexture(GL_TEXTURE_2D, t);
+	float* zero = new float[(size_t)w * h * 4]();
+	glTexImage2D(GL_TEXTURE_2D, 0, 0x8814 /*GL_RGBA32F*/, w, h, 0, GL_RGBA, GL_FLOAT, zero);
+	delete[] zero;
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	return (int)t;
+}
+
+// A framebuffer object drawing into texture tex; 0 (after a message) if the
+// driver cannot render to it. Leaves the window's framebuffer bound.
+int glw_texture_framebuffer(int tex)
+{
+	if(!glw_fbo_ok)
+	{
+		printf("glwTextureFramebuffer: framebuffer objects are not available\n");
+		return 0;
+	}
+	GLuint fb = 0;
+	p_glGenFramebuffers(1, &fb);
+	p_glBindFramebuffer(GL_FRAMEBUFFER, fb);
+	p_glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+	GLenum st = p_glCheckFramebufferStatus(GL_FRAMEBUFFER);
+	p_glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	if(st != GL_FRAMEBUFFER_COMPLETE)
+	{
+		printf("glwTextureFramebuffer: incomplete framebuffer (0x%x)\n", st);
+		p_glDeleteFramebuffers(1, &fb);
+		return 0;
+	}
+	return (int)fb;
+}
+
+// Reads w*h texels of the bound framebuffer as RGBA floats into out
+// (4 doubles per texel, rows bottom-up as in GL).
+void glw_read_pixels_f(int x, int y, int w, int h, double* out)
+{
+	size_t n = (size_t)w * h * 4;
+	float* tmp = new float[n];
+	glPixelStorei(GL_PACK_ALIGNMENT, 4);
+	glReadPixels(x, y, w, h, GL_RGBA, GL_FLOAT, tmp);
+	for(size_t i = 0; i < n; ++i)
+		out[i] = tmp[i];
+	delete[] tmp;
 }
 }
 
