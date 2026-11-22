@@ -26,7 +26,9 @@
 // ---------------------------------------------------------------- Sonar
 
 #define SN_N 480
+#ifndef SN_SAVE
 #define SN_SAVE "sonar.sav"
+#endif
 
 int snWin=-1;
 int snW=9;

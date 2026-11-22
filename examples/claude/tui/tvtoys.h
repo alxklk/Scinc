@@ -718,8 +718,10 @@ int LfMouse(int win, int ev, int x, int y)
 #define SV_NYAN 9
 #define SV_PRINT 10    // 10 PRINT: a maze of random diagonals, typed line by line
 #define SV_SOLVE 11    // a maze built and then solved, step by step
-#define SV_KINDS 12
-#define SV_RANDOM 12   // the setting only: a kind chosen at each start
+#define SV_GROW 12     // differential growth: a thread folding to fill the plate
+#define SV_TEAPOT 13   // a ray-marched teapot, built up a picture at a time
+#define SV_KINDS 14
+#define SV_RANDOM 14   // the setting only: a kind chosen at each start
 #define SV_NSTARS 220
 
 int svOn=1;
@@ -1484,6 +1486,1489 @@ void FdDraw(int w, int h)
 			float g=fdG[k]*w00+fdG[k+1]*w10+fdG[k+FD_S]*w01+fdG[k+FD_S+1]*w11;
 			float b=fdB[k]*w00+fdB[k+1]*w10+fdB[k+FD_S]*w01+fdB[k+FD_S+1]*w11;
 			svPix[row+x]=(FdTone(r)<<16)|(FdTone(g)<<8)|FdTone(b);
+		}
+	}
+}
+
+// ---------------------------------------------------------------- differential growth
+// A closed thread that keeps growing and must not cross itself, so it folds to
+// fill the plate (the CPU twin of ../opengl/differential_growth.cpp, smaller).
+// Each point is pulled to the middle of its neighbours and by springs to them,
+// and pushed from any point of another part of the thread within 1 (the unit).
+// Coral: it starts small and edges with room around them split at random, so
+// it grows at its free edge into brain-coral strands; the inside of the loop
+// is filled (even-odd: a parity flip per crossing, a running xor along each
+// row). Curly cord: a white cord that starts as a loop in the middle, grows
+// everywhere there is room with bending stiffness (long smooth meanders), and
+// has curls: points that keep more room free and are drawn as a round loop
+// where the cord runs back, round and on, crossing itself. Plates: circle,
+// square, heart. The thread is drawn antialiased: samples every half pixel,
+// each spreading a little disc of coverage, kept as the largest coverage per
+// pixel (so overlapping samples don't thicken the line), then blended.
+
+#define DG_MAX 2000      // points at most
+#define DG_G 32          // hash grid cells per side
+#define DG_GN 1024
+#define DG_HOLD 120      // frames the full plate stays
+#define DG_FADE 30
+#define DG_CURLPTS 16    // a curl drawn with this many points
+#define DG_PATH 6000     // drawn path points
+#define DG_ROOM 2.       // the room a curl keeps (its push radius)
+
+float dgX[DG_MAX];
+float dgY[DG_MAX];
+float dgQX[DG_MAX];
+float dgQY[DG_MAX];
+float dgEX[DG_MAX];      // the curls' push, gathered first
+float dgEY[DG_MAX];
+float dgU[DG_MAX];       // place along the first loop, 0..1
+int dgNx[DG_MAX];
+int dgPv[DG_MAX];
+int dgCrowd[DG_MAX];
+int dgCurl[DG_MAX];      // a curl here: its side +1/-1, 0 none
+int dgLink[DG_MAX];
+int dgCell[DG_MAX];
+int dgHead[DG_GN];
+float dgPX[DG_PATH];     // the drawn path
+float dgPY[DG_PATH];
+float dgPU[DG_PATH];
+float dgRX[DG_PATH];     // and before smoothing
+float dgRY[DG_PATH];
+float dgRU[DG_PATH];
+int dgNP=0;
+float dgCov[PIX_N];      // line coverage per pixel
+int dgCovC[PIX_N];       // and its colour
+int dgN=0;
+float dgB=13.;           // plate radius (half side when square)
+int dgSide=80;           // the last picture's smaller side, pixels
+int dgPlate=0;           // 0 circle, 1 square, 2 heart
+int dgCurly=0;           // curly cord mode
+int dgStep=0;
+int dgLastN=0;
+int dgLastStep=0;
+int dgFull=0;            // frames since it stopped growing
+int dgFade=0;            // fades in from -DG_FADE to 0
+int dgDraw=0;            // 0 filled, 1 thread only
+int dgPalN=0;
+int dgPal[256];          // the thread's colours by place
+int dgFill=0;
+int dgBg=0;
+int dgRow[PIX_W+1];      // parity flips of one row
+float dgOX=0.;           // a point on the plate's outline (DgOutline)
+float dgOY=0.;
+float dgOL=0.;
+
+float DgRand(float m)
+{
+	return m*(ToyRandom()%10000)*0.0001;
+}
+
+int DgRgb(float r, float g, float b)
+{
+	int ir=int(r*255.);
+	int ig=int(g*255.);
+	int ib=int(b*255.);
+	if(ir<0)ir=0;
+	if(ig<0)ig=0;
+	if(ib<0)ib=0;
+	if(ir>255)ir=255;
+	if(ig>255)ig=255;
+	if(ib>255)ib=255;
+	return (ir<<16)|(ig<<8)|ib;
+}
+
+// Cosine palettes a + b cos(2 pi (t + d)), as in the OpenGL version; 4 is the
+// white cord.
+void DgPalette(int n)
+{
+	dgPalN=n;
+	float a0=0.78;
+	float a1=0.45;
+	float a2=0.42;
+	float b0=0.22;
+	float b1=0.25;
+	float b2=0.2;
+	float d0=0.;
+	float d1=0.1;
+	float d2=0.25;
+	dgFill=DgRgb(0.36,0.12,0.17);
+	dgBg=DgRgb(0.02,0.04,0.09);
+	if(n==1)
+	{
+		a0=0.55;
+		a1=0.55;
+		a2=0.55;
+		b0=0.45;
+		b1=0.45;
+		b2=0.45;
+		d0=0.;
+		d1=0.33;
+		d2=0.67;
+		dgFill=DgRgb(0.12,0.12,0.16);
+		dgBg=0;
+	}
+	else if(n==2)
+	{
+		a0=0.6;
+		a1=0.62;
+		a2=0.3;
+		b0=0.3;
+		b1=0.25;
+		b2=0.2;
+		d0=0.1;
+		d1=0.2;
+		d2=0.4;
+		dgFill=DgRgb(0.12,0.22,0.10);
+		dgBg=DgRgb(0.03,0.03,0.02);
+	}
+	else if(n==3)
+	{
+		a0=0.25;
+		a1=0.3;
+		a2=0.45;
+		b0=0.15;
+		b1=0.15;
+		b2=0.2;
+		d0=0.6;
+		d1=0.5;
+		d2=0.4;
+		dgFill=DgRgb(0.78,0.72,0.60);
+		dgBg=DgRgb(0.93,0.91,0.86);
+	}
+	else if(n==4)
+	{
+		a0=0.96;
+		a1=0.96;
+		a2=0.96;
+		b0=0.;
+		b1=0.;
+		b2=0.;
+		dgFill=DgRgb(0.1,0.1,0.1);
+		dgBg=0;
+	}
+	for(int i=0;i<256;i++)
+	{
+		float t=i*6.2831853/256.;
+		dgPal[i]=DgRgb(a0+b0*cos(t+d0*6.2831853),a1+b1*cos(t+d1*6.2831853),a2+b2*cos(t+d2*6.2831853));
+	}
+}
+
+// Signed distance to the heart plate, negative inside (y points down here,
+// the point at the bottom): Inigo Quilez's sdHeart scaled to the plate.
+float DgHeart(float wx, float wy)
+{
+	float S=2.*dgB/1.18;
+	float x=wx/S;
+	float y=0.53-wy/S;
+	if(x<0.)x=-x;
+	float d=0.;
+	if(y+x>1.)
+	{
+		float dx=x-0.25;
+		float dy=y-0.75;
+		d=sqrt(dx*dx+dy*dy)-0.35355339;
+	}
+	else
+	{
+		float ay=y-1.;
+		float d1=x*x+ay*ay;
+		float t=0.5*(x+y);
+		if(t<0.)t=0.;
+		float bx=x-t;
+		float by=y-t;
+		float d2=bx*bx+by*by;
+		if(d2<d1)d1=d2;
+		d=sqrt(d1);
+		if(x<y)d=-d;
+	}
+	return d*S;
+}
+
+// A point at t (0..1, by length) along the plate's outline shrunk by f about
+// its middle, into dgOX, dgOY; dgOL is the outline's length.
+void DgOutline(float t, float f)
+{
+	if(dgPlate==2)
+	{
+		float S=2.*dgB/1.18;
+		float L=t*3.6357;
+		float x=0.;
+		float y=0.;
+		if(L<0.7071)
+		{
+			x=L/1.41421356;
+			y=x;
+		}
+		else if(L<1.8178)
+		{
+			float a=-0.785398+(L-0.7071)/0.35355339;
+			x=0.25+0.35355339*cos(a);
+			y=0.75+0.35355339*sin(a);
+		}
+		else if(L<2.9286)
+		{
+			float a=0.785398+(L-1.8178)/0.35355339;
+			x=-0.25+0.35355339*cos(a);
+			y=0.75+0.35355339*sin(a);
+		}
+		else
+		{
+			x=-(3.6357-L)/1.41421356;
+			y=-x;
+		}
+		dgOX=x*f*S;
+		dgOY=-((y-0.5)*f+0.5-0.53)*S;
+		dgOL=3.6357*f*S;
+	}
+	else if(dgPlate==1)
+	{
+		float L=t*4.;
+		float h=dgB*f;
+		if(L<1.)
+		{
+			dgOX=h;
+			dgOY=-h+2.*h*L;
+		}
+		else if(L<2.)
+		{
+			dgOX=h-2.*h*(L-1.);
+			dgOY=h;
+		}
+		else if(L<3.)
+		{
+			dgOX=-h;
+			dgOY=h-2.*h*(L-2.);
+		}
+		else
+		{
+			dgOX=-h+2.*h*(L-3.);
+			dgOY=-h;
+		}
+		dgOL=8.*h;
+	}
+	else
+	{
+		float r=dgB*f;
+		dgOX=r*cos(t*6.2831853);
+		dgOY=r*sin(t*6.2831853);
+		dgOL=6.2831853*r;
+	}
+}
+
+// A new thread in the current mode and plate.
+void DgStart()
+{
+	if(dgCurly)
+	{
+		// fewer, wider strands: about 6 pixels apart, curls about 4 across
+		dgB=dgSide/12.-0.5;
+		if(dgB<4.)dgB=4.;
+		if(dgB>9.)dgB=9.;
+		DgOutline(0.,0.35);
+		int m=int(dgOL/0.5);
+		if(m<12)m=12;
+		for(int i=0;i<m;i++)
+		{
+			DgOutline(i*1./m,0.35);
+			dgX[i]=dgOX+DgRand(0.1)-0.05;
+			dgY[i]=dgOY+DgRand(0.1)-0.05;
+			dgU[i]=i*1./m;
+			dgNx[i]=(i+1)%m;
+			dgPv[i]=(i+m-1)%m;
+			dgCrowd[i]=0;
+			dgCurl[i]=0;
+		}
+		dgN=m;
+	}
+	else
+	{
+		// strands about 3 pixels apart at the size it was last shown
+		dgB=dgSide/6.-0.5;
+		if(dgB<5.)dgB=5.;
+		if(dgB>13.)dgB=13.;
+		int n0=30;
+		float ph1=DgRand(6.283);
+		float ph2=DgRand(6.283);
+		float cx=DgRand(2.)-1.;
+		float cy=DgRand(2.)-1.;
+		if(dgPlate==2)cy=cy+dgB*0.1;
+		for(int i=0;i<n0;i++)
+		{
+			float a=i*6.2831853/n0;
+			float r=2.*(1.+0.15*sin(3.*a+ph1)+0.1*sin(5.*a+ph2));
+			dgX[i]=cx+r*cos(a);
+			dgY[i]=cy+r*sin(a);
+			dgU[i]=i*1./n0;
+			dgNx[i]=(i+1)%n0;
+			dgPv[i]=(i+n0-1)%n0;
+			dgCrowd[i]=0;
+			dgCurl[i]=0;
+		}
+		dgN=n0;
+	}
+	dgStep=0;
+	dgLastN=dgN;
+	dgLastStep=0;
+	dgFull=0;
+	dgFade=-DG_FADE;
+}
+
+// A new thread with a random mode, plate and colours.
+void DgNew()
+{
+	dgCurly=(ToyRandom()%5<2);
+	dgPlate=ToyRandom()%3;
+	if(dgCurly)
+	{
+		DgPalette(4);
+		dgDraw=1;
+	}
+	else
+	{
+		DgPalette(ToyRandom()%4);
+		dgDraw=0;
+	}
+	DgStart();
+}
+
+// A curl at point i, unless another is within 8 points along the cord.
+void DgSeedCurl(int i)
+{
+	int u=i;
+	int v=i;
+	for(int m=0;m<8;m++)
+	{
+		if(dgCurl[u]!=0)return;
+		if(dgCurl[v]!=0)return;
+		u=dgPv[u];
+		v=dgNx[v];
+	}
+	dgCurl[i]=1;
+	if(ToyRandom()%2==0)dgCurl[i]=-1;
+}
+
+// The pull of the plate's edge on a point at x,y kept mg inside it, added to
+// dgQX[i], dgQY[i].
+void DgEdge(int i, float x, float y, float mg)
+{
+	float lim=dgB-mg;
+	if(dgPlate==1)
+	{
+		if(x>lim)dgQX[i]=dgQX[i]-(x-lim)*0.5;
+		if(x<-lim)dgQX[i]=dgQX[i]-(x+lim)*0.5;
+		if(y>lim)dgQY[i]=dgQY[i]-(y-lim)*0.5;
+		if(y<-lim)dgQY[i]=dgQY[i]-(y+lim)*0.5;
+	}
+	else if(dgPlate==2)
+	{
+		float sd=DgHeart(x,y);
+		if(sd>-mg)
+		{
+			float gx=DgHeart(x+0.05,y)-DgHeart(x-0.05,y);
+			float gy=DgHeart(x,y+0.05)-DgHeart(x,y-0.05);
+			float gl=sqrt(gx*gx+gy*gy)+0.000001;
+			float o=(sd+mg)*0.5/gl;
+			dgQX[i]=dgQX[i]-gx*o;
+			dgQY[i]=dgQY[i]-gy*o;
+		}
+	}
+	else
+	{
+		float r=sqrt(x*x+y*y);
+		if(r>lim)
+		{
+			float o=(r-lim)/r*0.5;
+			dgQX[i]=dgQX[i]-x*o;
+			dgQY[i]=dgQY[i]-y*o;
+		}
+	}
+}
+
+// One step: forces, move, grow. Units: the repulsion radius is 1.
+void DgStep()
+{
+	for(int c=0;c<DG_GN;c++)
+		dgHead[c]=-1;
+	float off=dgB+2.;
+	for(int i=0;i<dgN;i++)
+	{
+		int gx=int(dgX[i]+off);
+		int gy=int(dgY[i]+off);
+		if(gx<0)gx=0;
+		if(gy<0)gy=0;
+		if(gx>=DG_G)gx=DG_G-1;
+		if(gy>=DG_G)gy=DG_G-1;
+		int c=gy*DG_G+gx;
+		dgCell[i]=c;
+		dgLink[i]=dgHead[c];
+		dgHead[c]=i;
+		dgEX[i]=0.;
+		dgEY[i]=0.;
+		dgCrowd[i]=0;
+	}
+	// the curls keep DG_ROOM free: their push goes both ways, gathered first
+	if(dgCurly)
+		for(int i=0;i<dgN;i++)
+		{
+			if(dgCurl[i]==0)continue;
+			int c=dgCell[i];
+			int cx=c%DG_G;
+			int cy=c/DG_G;
+			int a=dgPv[i];
+			int b=dgNx[i];
+			int a2=dgPv[a];
+			int b2=dgNx[b];
+			for(int gy=cy-2;gy<=cy+2;gy++)
+			{
+				if((gy<0)||(gy>=DG_G))continue;
+				for(int gx=cx-2;gx<=cx+2;gx++)
+				{
+					if((gx<0)||(gx>=DG_G))continue;
+					int j=dgHead[gy*DG_G+gx];
+					while(j>=0)
+					{
+						float dx=dgX[i]-dgX[j];
+						float dy=dgY[i]-dgY[j];
+						float d2=dx*dx+dy*dy;
+						if(d2<DG_ROOM*DG_ROOM)
+							if((j!=i)&&(j!=a)&&(j!=b)&&(j!=a2)&&(j!=b2))
+							{
+								float d=sqrt(d2)+0.0001;
+								float f=0.35*(DG_ROOM-d)/(DG_ROOM*d);
+								dgEX[i]=dgEX[i]+dx*f;
+								dgEY[i]=dgEY[i]+dy*f;
+								dgEX[j]=dgEX[j]-dx*f;
+								dgEY[j]=dgEY[j]-dy*f;
+								dgCrowd[i]++;
+							}
+						j=dgLink[j];
+					}
+				}
+			}
+		}
+	float kb=0.12;
+	if(dgCurly)kb=0.05;
+	for(int i=0;i<dgN;i++)
+	{
+		float x=dgX[i];
+		float y=dgY[i];
+		int a=dgPv[i];
+		int b=dgNx[i];
+		float fx=kb*((dgX[a]+dgX[b])*0.5-x)+dgEX[i];
+		float fy=kb*((dgY[a]+dgY[b])*0.5-y)+dgEY[i];
+		int a2=dgPv[a];
+		int b2=dgNx[b];
+		if(dgCurly)
+		{
+			// bending stiffness: long smooth meanders, not a fine comb
+			fx=fx-0.04*(dgX[a2]-4.*dgX[a]+6.*x-4.*dgX[b]+dgX[b2]);
+			fy=fy-0.04*(dgY[a2]-4.*dgY[a]+6.*y-4.*dgY[b]+dgY[b2]);
+		}
+		// springs to both neighbours, rest length 0.45
+		float ex=dgX[a]-x;
+		float ey=dgY[a]-y;
+		float el=sqrt(ex*ex+ey*ey)+0.0001;
+		float sp=0.3*(el-0.45)/el;
+		fx=fx+ex*sp;
+		fy=fy+ey*sp;
+		ex=dgX[b]-x;
+		ey=dgY[b]-y;
+		el=sqrt(ex*ex+ey*ey)+0.0001;
+		sp=0.3*(el-0.45)/el;
+		fx=fx+ex*sp;
+		fy=fy+ey*sp;
+		// pushed by the thread's other parts (not the next two either side)
+		int c=dgCell[i];
+		int cx=c%DG_G;
+		int cy=c/DG_G;
+		float rx=0.;
+		float ry=0.;
+		int cnt=0;
+		for(int gy=cy-1;gy<=cy+1;gy++)
+		{
+			if((gy<0)||(gy>=DG_G))continue;
+			for(int gx=cx-1;gx<=cx+1;gx++)
+			{
+				if((gx<0)||(gx>=DG_G))continue;
+				int j=dgHead[gy*DG_G+gx];
+				while(j>=0)
+				{
+					float dx=x-dgX[j];
+					float dy=y-dgY[j];
+					float d2=dx*dx+dy*dy;
+					if(d2<1.)
+						if((j!=i)&&(j!=a)&&(j!=b)&&(j!=a2)&&(j!=b2))
+						{
+							float d=sqrt(d2)+0.0001;
+							float s=(1.-d)/d;
+							rx=rx+dx*s;
+							ry=ry+dy*s;
+							cnt++;
+						}
+					j=dgLink[j];
+				}
+			}
+		}
+		dgQX[i]=fx+0.35*rx;
+		dgQY[i]=fy+0.35*ry;
+		dgCrowd[i]=dgCrowd[i]+cnt;
+		// the plate's edge; a curl's point keeps its loop inside too
+		float mg=1.;
+		if(dgCurl[i]!=0)mg=2.;
+		DgEdge(i,x,y,mg);
+		fx=dgQX[i];
+		fy=dgQY[i];
+		float m2=fx*fx+fy*fy;
+		if(m2>0.01)
+		{
+			float s=0.1/sqrt(m2);
+			fx=fx*s;
+			fy=fy*s;
+		}
+		dgQX[i]=x+fx;
+		dgQY[i]=y+fy;
+	}
+	for(int i=0;i<dgN;i++)
+	{
+		dgX[i]=dgQX[i];
+		dgY[i]=dgQY[i];
+	}
+	// growth: coral splits random edges with room around them, the cord any
+	// edge with a little room; both split stretched edges
+	int n0=dgN;
+	int nMax=DG_MAX;
+	if(dgCurly)nMax=DG_MAX/2;
+	for(int i=0;i<n0;i++)
+	{
+		if(dgN>=nMax)break;
+		int j=dgNx[i];
+		float dx=dgX[j]-dgX[i];
+		float dy=dgY[j]-dgY[i];
+		int split=0;
+		if(dx*dx+dy*dy>0.5625)split=1;
+		else if(dgCurly)
+		{
+			if(dgCrowd[i]+dgCrowd[j]<3)
+				if(DgRand(1.)<0.0012)split=1;
+		}
+		else if(DgRand(1.)*(1+dgCrowd[i]+dgCrowd[j])<0.004)split=1;
+		if(split)
+		{
+			int k=dgN;
+			dgN++;
+			dgX[k]=(dgX[i]+dgX[j])*0.5+DgRand(0.02)-0.01;
+			dgY[k]=(dgY[i]+dgY[j])*0.5+DgRand(0.02)-0.01;
+			float u=dgU[j];
+			if(u<dgU[i]-0.5)u=u+1.;
+			u=(dgU[i]+u)*0.5;
+			if(u>=1.)u=u-1.;
+			dgU[k]=u;
+			dgCrowd[k]=0;
+			dgCurl[k]=0;
+			dgNx[i]=k;
+			dgPv[k]=i;
+			dgNx[k]=j;
+			dgPv[j]=k;
+		}
+	}
+	// now and then a curl where the cord has room
+	if(dgCurly)
+		if(DgRand(1.)<0.012*dgN/400.)
+		{
+			int i=ToyRandom()%dgN;
+			if(dgCrowd[i]<=1)DgSeedCurl(i);
+		}
+	dgStep++;
+}
+
+// A frame: up to four steps while growing (fewer as the thread gets long, to
+// keep a frame cheap), then hold, fade out and start a new thread.
+void DgFrame()
+{
+	if(dgFade<0)dgFade++;
+	int nMax=DG_MAX;
+	if(dgCurly)nMax=DG_MAX/2;
+	if((dgFull==0)&&(dgN<nMax))
+	{
+		int steps=4;
+		if(dgN>800)steps=3;
+		if(dgN>1400)steps=2;
+		for(int k=0;k<steps;k++)
+			DgStep();
+		if(dgStep-dgLastStep>=400)
+		{
+			if(dgN<dgLastN+dgLastN/100)dgFull=1;
+			dgLastN=dgN;
+			dgLastStep=dgStep;
+		}
+		return;
+	}
+	dgFull++;
+	if(dgFull>DG_HOLD+DG_FADE)DgNew();
+}
+
+// A colour scaled by f/256.
+int DgDim(int c, int f)
+{
+	return ((((c>>16)&255)*f>>8)<<16)|((((c>>8)&255)*f>>8)<<8)|((c&255)*f>>8);
+}
+
+// The drawn path, in pixels: the thread's points in order, with a loop at each
+// curl (a prolate trochoid), Catmull-Rom smoothed for the cord.
+void DgPath(float ox, float oy, float sc)
+{
+	int i=0;
+	int m=0;
+	for(int k=0;k<dgN;k++)
+	{
+		if((dgCurl[i]==0)||(m+DG_CURLPTS+1>=DG_PATH/3))
+		{
+			dgRX[m]=ox+dgX[i]*sc;
+			dgRY[m]=oy+dgY[i]*sc;
+			dgRU[m]=dgU[i];
+			m++;
+		}
+		else
+		{
+			int a=dgPv[i];
+			int b=dgNx[i];
+			float tx=dgX[b]-dgX[a];
+			float ty=dgY[b]-dgY[a];
+			float l=sqrt(tx*tx+ty*ty)+0.000001;
+			tx=tx/l;
+			ty=ty/l;
+			float mx=-ty*dgCurl[i];
+			float my=tx*dgCurl[i];
+			float span=l*0.3;
+			for(int c=0;c<=DG_CURLPTS;c++)
+			{
+				float f=6.2831853*c/DG_CURLPTS;
+				float along=span*(f-3.14159265)/3.14159265-0.5*sin(f);
+				float side=0.5*(1.-cos(f));
+				dgRX[m]=ox+(dgX[i]+tx*along+mx*side)*sc;
+				dgRY[m]=oy+(dgY[i]+ty*along+my*side)*sc;
+				dgRU[m]=dgU[i];
+				m++;
+			}
+		}
+		i=dgNx[i];
+	}
+	if(dgCurly==0)
+	{
+		for(int k=0;k<m;k++)
+		{
+			dgPX[k]=dgRX[k];
+			dgPY[k]=dgRY[k];
+			dgPU[k]=dgRU[k];
+		}
+		dgNP=m;
+		return;
+	}
+	dgNP=0;
+	for(int k=0;k<m;k++)
+	{
+		int k0=(k+m-1)%m;
+		int k2=(k+1)%m;
+		int k3=(k+2)%m;
+		for(int e=0;e<3;e++)
+		{
+			float t=e/3.;
+			float t2=t*t;
+			float t3=t2*t;
+			float w0=-0.5*t3+t2-0.5*t;
+			float w1=1.5*t3-2.5*t2+1.;
+			float w2=-1.5*t3+2.*t2+0.5*t;
+			float w3=0.5*t3-0.5*t2;
+			dgPX[dgNP]=w0*dgRX[k0]+w1*dgRX[k]+w2*dgRX[k2]+w3*dgRX[k3];
+			dgPY[dgNP]=w0*dgRY[k0]+w1*dgRY[k]+w2*dgRY[k2]+w3*dgRY[k3];
+			dgPU[dgNP]=dgRU[k];
+			dgNP++;
+		}
+	}
+}
+
+// Coverage of a line of half-width hw around the point x,y, kept per pixel as
+// the largest so far, with its colour.
+void DgSplat(float x, float y, float hw, int col, int w, int h)
+{
+	int x0=int(x-hw-0.5);
+	int x1=int(x+hw+0.5);
+	int y0=int(y-hw-0.5);
+	int y1=int(y+hw+0.5);
+	if(x0<0)x0=0;
+	if(y0<0)y0=0;
+	if(x1>w-1)x1=w-1;
+	if(y1>h-1)y1=h-1;
+	for(int py=y0;py<=y1;py++)
+	{
+		float dy=py+0.5-y;
+		int row=py*PIX_W;
+		for(int px=x0;px<=x1;px++)
+		{
+			float dx=px+0.5-x;
+			float c=hw+0.5-sqrt(dx*dx+dy*dy);
+			if(c>0.)
+			{
+				if(c>1.)c=1.;
+				if(c>dgCov[row+px])
+				{
+					dgCov[row+px]=c;
+					dgCovC[row+px]=col;
+				}
+			}
+		}
+	}
+}
+
+void DgDraw(int w, int h)
+{
+	float half=dgB+0.5;
+	int side=w;
+	if(h<side)side=h;
+	dgSide=side;
+	float sc=side*0.5/half;     // pixels per unit
+	float ox=w*0.5;
+	float oy=h*0.5;
+	int f=256;
+	if(dgFade<0)f=256+dgFade*256/DG_FADE;
+	if(dgFull>DG_HOLD)f=256-(dgFull-DG_HOLD)*256/DG_FADE;
+	if(f<0)f=0;
+	int bg=DgDim(dgBg,f);
+	int fill=DgDim(dgFill,f);
+	int rim=DgDim(ToyMix(dgBg,0x8c96a0,90),f);
+	for(int y=0;y<h;y++)
+	{
+		int row=y*PIX_W;
+		for(int x=0;x<w;x++)
+		{
+			svPix[row+x]=bg;
+			dgCov[row+x]=0.;
+		}
+	}
+	// the plate's edge, a faint antialiased line
+	int steps=int(dgB*sc*8.)+16;
+	for(int k=0;k<steps;k++)
+	{
+		DgOutline(k*1./steps,1.);
+		DgSplat(ox+dgOX*sc,oy+dgOY*sc,0.35,rim,w,h);
+	}
+	DgPath(ox,oy,sc);
+	// the inside of the loop (the thread's own points: the curls' loops would
+	// punch holes in it): for each row, the crossings of the pixel centres'
+	// line flip a parity bit at the next pixel; a running xor fills the spans
+	if(dgDraw==0)
+	{
+		for(int y=0;y<h;y++)
+		{
+			float yc=y+0.5;
+			for(int x=0;x<=w;x++)
+				dgRow[x]=0;
+			int any=0;
+			for(int k=0;k<dgN;k++)
+			{
+				int j=dgNx[k];
+				float y0=oy+dgY[k]*sc;
+				float y1=oy+dgY[j]*sc;
+				int cross=0;
+				if((y0<=yc)&&(y1>yc))cross=1;
+				if((y1<=yc)&&(y0>yc))cross=1;
+				if(cross)
+				{
+					float x0=ox+dgX[k]*sc;
+					float xc=x0+(ox+dgX[j]*sc-x0)*(yc-y0)/(y1-y0);
+					int xi=int(xc+0.5);
+					if(xi<0)xi=0;
+					if(xi>w)xi=w;
+					dgRow[xi]=dgRow[xi]^1;
+					any=1;
+				}
+			}
+			if(any)
+			{
+				int in=0;
+				int row=y*PIX_W;
+				for(int x=0;x<w;x++)
+				{
+					in=in^dgRow[x];
+					if(in)svPix[row+x]=fill;
+				}
+			}
+		}
+	}
+	// the thread: samples every half pixel along the path
+	float hw=0.45;
+	if(dgCurly)hw=0.35+sc*0.1;
+	if(hw>1.2)hw=1.2;
+	for(int k=0;k<dgNP;k++)
+	{
+		int j=k+1;
+		if(j==dgNP)j=0;
+		float x0=dgPX[k];
+		float y0=dgPY[k];
+		float dx=dgPX[j]-x0;
+		float dy=dgPY[j]-y0;
+		int col=DgDim(dgPal[int(dgPU[k]*256.)&255],f);
+		int n=int(sqrt(dx*dx+dy*dy)*2.)+1;
+		for(int e=0;e<n;e++)
+		{
+			float t=e*1./n;
+			DgSplat(x0+dx*t,y0+dy*t,hw,col,w,h);
+		}
+	}
+	for(int y=0;y<h;y++)
+	{
+		int row=y*PIX_W;
+		for(int x=0;x<w;x++)
+		{
+			float c=dgCov[row+x];
+			if(c>0.)svPix[row+x]=ToyMix(svPix[row+x],dgCovC[row+x],int(c*256.));
+		}
+	}
+}
+
+// ---------------------------------------------------------------- teapot
+
+// A teapot made of a signed distance field (klk's shadertoy "Teapot", a fork of
+// "Isosurface Heart", after Inigo Quilez's distance field ideas), ray marched on
+// the CPU. A picture costs a second or two, so it builds up off screen (one pixel
+// in each 8x8 block per pass, in Bayer order, then four samples for each pixel
+// at an edge) and fades in over the last one; then the camera and the light move
+// on. The first picture, and a view picked by a key, sharpen on screen instead,
+// from 8x8 blocks down to pixels.
+
+#define TP_FAR 10000.
+#define TP_FADE 10       // frames a new picture takes to fade in
+#define TP_HOLD 16       // frames a finished picture stays
+
+int tpCol[PIX_N];        // the picture shown, 0xRRGGBB, rows PIX_W apart
+int tpNew[PIX_N];        // the picture being rendered
+int tpEdge[PIX_N];       // 1 where the antialiasing pass takes four samples
+int tpBx[64];            // the Bayer order of an 8x8 block
+int tpBy[64];
+int tpW=0;               // the size being rendered
+int tpH=0;
+int tpSeenW=0;           // the largest size drawn since the last frame
+int tpSeenH=0;
+int tpPhase=0;           // 0 the passes, 1 marking edges, 2 the edges, 3 fading in,
+                         // 4 holding
+int tpK=0;               // the pass, 0..63
+int tpB=0;               // the block in the pass, or the pixel in the edge pass
+int tpHold=0;
+int tpFirst=1;           // rendered on screen: a pixel fills its block too
+int tpFade=0;
+float tpA1=1.728;        // the camera's height angle (0.55 pi)
+float tpA2=3.442;        // and its turn round the teapot (pi + 0.3)
+float tpLo=0.6;          // the light's turn from the camera's
+float tpCx=0.;           // the camera
+float tpCy=0.;
+float tpCz=0.;
+float tpFx=0.;           // looking forward, right and up
+float tpFy=0.;
+float tpFz=0.;
+float tpRx=0.;
+float tpRy=0.;
+float tpRz=0.;
+float tpUx=0.;
+float tpUy=0.;
+float tpUz=0.;
+float tpLx=0.;           // towards the light
+float tpLy=0.;
+float tpLz=0.;
+float tpT=0.;            // what TpPlane found
+float tpPx=0.;
+float tpPz=0.;
+
+float TpSq(float x){return x*x;}
+
+float TpFloor(float x)
+{
+	int i=int(x);
+	if(i>x)i=i-1;
+	float f=i;
+	return f;
+}
+
+float TpClamp(float x)
+{
+	if(x<0.)return 0.;
+	if(x>1.)return 1.;
+	return x;
+}
+
+// Inigo Quilez's smooth minimum and maximum.
+float TpSmin(float a, float b, float k)
+{
+	float h=0.5+0.5*(b-a)/k;
+	if(h<0.)h=0.;
+	if(h>1.)h=1.;
+	return b+(a-b)*h-k*h*(1.-h);
+}
+
+float TpSmax(float a, float b, float k)
+{
+	return -TpSmin(-a,-b,k);
+}
+
+float TpTorus(float x, float y, float z, float R, float r)
+{
+	return sqrt(TpSq(sqrt(x*x+z*z)-R)+y*y)-r;
+}
+
+float TpLid(float x, float y, float z)
+{
+	float r2=x*x+z*z;
+	float s=sqrt(r2+TpSq(y-0.55));
+	float v=s-1.4;
+	v=TpSmin(v,TpTorus(y-2.,x,z,.2,.08),.1);
+	v=TpSmax(v,1.3-s,.1);
+	v=TpSmax(v,sqrt(r2+TpSq(y-2.5))-1.3,.1);
+	v=TpSmax(v,0.05-sqrt(TpSq(x-.25)+TpSq(z-.35)),.05);
+	v=TpSmin(v,TpTorus(x,(y-1.45)*.75,z,.72,.065),.2);
+	return v;
+}
+
+float TpNose(float x, float y, float z)
+{
+	z=z-sin((y+0.8)*3.6)*.15;
+	float v=sqrt(x*x+z*z)-.3+sin(y*1.6+.5)*0.18;
+	if(v<0.)v=-v;
+	v=v-.05;
+	v=TpSmax(v,-y-1.,.1);
+	v=TpSmax(v,y-0.85,.075);
+	return v;
+}
+
+// The distance to the teapot, negative inside.
+float TpValue(float x, float y, float z)
+{
+	float r=sqrt(x*x+z*z);
+	float v=r-1.2-sin(y*1.5+2.0)*.4;
+	float ay=y;
+	if(ay<0.)ay=-ay;
+	v=TpSmax(v,ay-1.,0.3);
+	v=TpSmin(v,TpTorus(y*1.2+.2+z*.3,x*.75,z+1.25+y*.2,.8,.1),.25);
+	v=TpSmin(v,sqrt(x*x+TpSq(y-1.1)+TpSq(z+1.8))-.05,.32);
+	float q=0.70710678;
+	v=TpSmin(v,TpNose(x,(y+z)*q-1.6,(z-y)*q-1.1),0.2);
+	v=TpSmax(v,TpSmin(sin(y*1.4+2.0)*0.5+.95-r,y+.8,.2),.1);
+	v=TpSmax(v,.12-sqrt(x*x+TpSq(y+.15)+TpSq(z-1.5)),.1);
+	v=TpSmin(v,TpTorus(x,y-0.95,z,0.9,.075),.1);
+	v=TpSmin(v,TpTorus(x,y+1.05,z,1.15,.05),0.15);
+	float v2=TpLid(x,y+.5,z);
+	if(v2<v)v=v2;
+	return v;
+}
+
+// abs(fract(x)-0.5)-0.25, sharpened by t and clamped: one stripe of a pattern.
+float TpStripe(float x, float t)
+{
+	float f=x-TpFloor(x)-0.5;
+	if(f<0.)f=-f;
+	return TpClamp((f-0.25)*t+0.5);
+}
+
+// The floor's pattern of arrows; t sharpens it near and blurs it far away.
+float TpArrows(float px, float py, float t)
+{
+	float ax=TpStripe((px+py)/2.8284271,t);
+	float ay=TpStripe((px-py)/2.8284271,t);
+	float f1=ax+(1.-2.*ax)*ay;
+	float bx=TpStripe(((px-0.35355339)*1.41421356+0.5)*0.5,t/1.41421356);
+	float by=TpStripe((py*1.41421356+0.5)*0.5,t/1.41421356);
+	float f=bx+(1.-f1-bx)*by;
+	return f*f*(3.-2.*f);
+}
+
+// The floor, the plane y=-10, along a ray: tpT and the point tpPx,tpPz.
+void TpPlane(float ox, float oy, float oz, float dx, float dy, float dz)
+{
+	tpT=TP_FAR;
+	if(dy<-0.000001)
+	{
+		float t=-(oy+10.)/dy;
+		if(t>=0.)tpT=t;
+	}
+	tpPx=ox+dx*tpT;
+	tpPz=oz+dz*tpT;
+}
+
+// The sky towards a ray's height dy, 0..1 per channel in r g b order by c.
+float TpFog(float dy, int c)
+{
+	float k=TpClamp(1.-(1.-dy)*(1.-dy));
+	if(c==0)return 0.87+(0.3-0.87)*k;
+	if(c==1)return 0.8+(0.6-0.8)*k;
+	return 0.83+(1.0-0.83)*k;
+}
+
+int TpRgb(float r, float g, float b)
+{
+	int ir=int(TpClamp(r)*255.+0.5);
+	int ig=int(TpClamp(g)*255.+0.5);
+	int ib=int(TpClamp(b)*255.+0.5);
+	return (ir<<16)|(ig<<8)|ib;
+}
+
+// Sets the camera and the light from tpA1, tpA2 and tpLo.
+void TpCamera()
+{
+	float cy=cos(tpA1)*-12.;
+	float cx=sin(tpA1)*-12.;
+	tpCx=cos(tpA2)*cx;
+	tpCy=cy;
+	tpCz=sin(tpA2)*cx;
+	float fx=-tpCx;
+	float fy=0.5-tpCy;
+	float fz=-tpCz;
+	float l=sqrt(fx*fx+fy*fy+fz*fz);
+	tpFx=fx/l;
+	tpFy=fy/l;
+	tpFz=fz/l;
+	// right = up x forward, up = forward x right
+	float rx=tpFz;
+	float rz=-tpFx;
+	l=sqrt(rx*rx+rz*rz);
+	tpRx=rx/l;
+	tpRy=0.;
+	tpRz=rz/l;
+	tpUx=tpFy*tpRz-tpFz*tpRy;
+	tpUy=tpFz*tpRx-tpFx*tpRz;
+	tpUz=tpFx*tpRy-tpFy*tpRx;
+	float la=tpA2+3.14159265+tpLo;
+	float lx=cos(la)*10.;
+	float ly=5.;
+	float lz=sin(la)*10.;
+	l=sqrt(lx*lx+ly*ly+lz*lz);
+	tpLx=lx/l;
+	tpLy=ly/l;
+	tpLz=lz/l;
+}
+
+// The colour at the point sx,sy of the picture, in pixels from the top left.
+int TpShade(float sx, float sy)
+{
+	// the shader's view, wider on a screen narrower than 1.8:1 to keep the spout
+	float asp=tpW*1./tpH;
+	float k=0.2;
+	if(asp<1.8)k=0.36/asp;
+	float u=(2.*sx/tpW-1.)*asp*k;
+	float v=(1.-2.*sy/tpH)*k;
+	float dx=tpFx+tpUx*v+tpRx*u;
+	float dy=tpFy+tpUy*v+tpRy*u;
+	float dz=tpFz+tpUz*v+tpRz*u;
+	float l=sqrt(dx*dx+dy*dy+dz*dz);
+	dx=dx/l;
+	dy=dy/l;
+	dz=dz/l;
+	float r=TpFog(dy,0);
+	float g=TpFog(dy,1);
+	float b=TpFog(dy,2);
+	TpPlane(tpCx,tpCy,tpCz,dx,dy,dz);
+	float t=tpT;
+	if(t<TP_FAR)
+	{
+		float f=TpArrows(tpPx*0.2,tpPz*0.2,36000./t/t);
+		float e=exp(-t*0.005);
+		r=r+(0.97+(0.1-0.97)*f-r)*e;
+		g=g+(0.95+(0.15-0.95)*f-g)*e;
+		b=b+(0.83+(0.4-0.83)*f-b)*e;
+	}
+	// the bounding sphere, then the march
+	float lx=0.-tpCx;
+	float ly=0.3-tpCy;
+	float lz=0.2-tpCz;
+	float tc=lx*dx+ly*dy+lz*dz;
+	if(tc<0.)return TpRgb(r,g,b);
+	float d2=6.25+tc*tc-(lx*lx+ly*ly+lz*lz);
+	if(d2<0.)return TpRgb(r,g,b);
+	float thc=sqrt(d2);
+	float t0=tc-thc;
+	float t1=tc+thc;
+	float tp=t0;
+	float n0=TpValue(tpCx+dx*tp,tpCy+dy*tp,tpCz+dz*tp);
+	int hit=0;
+	int inside=0;
+	if(n0<0.)
+	{
+		hit=1;
+		inside=1;
+	}
+	int i=0;
+	while((hit==0)&&(tp<=t1)&&(i<=180))
+	{
+		float st=n0*.85;
+		if(st<.025)st=.025;
+		float tn=tp+st;
+		float v1=TpValue(tpCx+dx*tn,tpCy+dy*tn,tpCz+dz*tn);
+		if(v1<0.)
+		{
+			tp=tp+(tn-tp)*n0/(n0-v1);
+			n0=TpValue(tpCx+dx*tp,tpCy+dy*tp,tpCz+dz*tp);
+			hit=1;
+		}
+		else
+		{
+			tp=tn;
+			n0=v1;
+			i++;
+		}
+	}
+	if((hit==0)||(tp>=t))return TpRgb(r,g,b);
+	float px=tpCx+dx*tp;
+	float py=tpCy+dy*tp;
+	float pz=tpCz+dz*tp;
+	float nx=0.;
+	float ny=0.;
+	float nz=0.;
+	if(inside)
+	{
+		nx=px;
+		ny=py-0.3;
+		nz=pz-0.2;
+	}
+	else
+	{
+		nx=TpValue(px+0.001,py,pz)-n0;
+		ny=TpValue(px,py+0.001,pz)-n0;
+		nz=TpValue(px,py,pz+0.001)-n0;
+	}
+	l=sqrt(nx*nx+ny*ny+nz*nz);
+	if(l<0.0000001)l=0.0000001;
+	nx=nx/l;
+	ny=ny/l;
+	nz=nz/l;
+	float nl=nx*tpLx+ny*tpLy+nz*tpLz;
+	float lamb=TpClamp(nl)*0.9+0.1;
+	float dn=dx*nx+dy*ny+dz*nz;
+	float rx=dx-2.*dn*nx;
+	float ry=dy-2.*dn*ny;
+	float rz=dz-2.*dn*nz;
+	float spec=TpClamp(tpLx*rx+tpLy*ry+tpLz*rz);
+	// what the teapot mirrors: the floor or the sky
+	float fr=TpFog(ry,0);
+	float fg=TpFog(ry,1);
+	float fb=TpFog(ry,2);
+	TpPlane(px,py,pz,rx,ry,rz);
+	float tr=tpT;
+	float er=0.;
+	float eg=0.;
+	float eb=0.;
+	if(tr<TP_FAR)
+	{
+		float f=TpArrows(tpPx*0.2,tpPz*0.2,600./tr/tr);
+		float e=exp(-tr*0.02);
+		er=fr+(0.87+(0.1-0.87)*f-fr)*e;
+		eg=fg+(0.85+(0.12-0.85)*f-fg)*e;
+		eb=fb+(0.83+(0.4-0.83)*f-fb)*e;
+	}
+	else
+	{
+		er=fr;
+		eg=fg;
+		eb=fb;
+	}
+	float fresn=TpClamp(1.+dn);
+	r=lamb*0.78;
+	g=lamb*0.79;
+	b=lamb*0.8;
+	float m=pow(fresn,1.2)*0.5;
+	r=r+(er-r)*m;
+	g=g+(eg-g)*m;
+	b=b+(eb-b)*m;
+	m=pow(fresn,2.6)*0.2+0.1;
+	r=r+er*m;
+	g=g+eg*m;
+	b=b+eb*m;
+	if(spec>0.)
+	{
+		m=pow(spec,40.)*.4;
+		r=r+(1.-r)*m;
+		g=g+(1.-g)*m;
+		b=b+(1.-b)*m;
+		m=pow(spec,180.)*.8;
+		r=r+(1.-r)*m;
+		g=g+(1.-g)*m;
+		b=b+(1.-b)*m;
+	}
+	return TpRgb(r,g,b);
+}
+
+// Starts a picture: on screen from coarse blocks, or off screen to fade in.
+void TpBegin(int first)
+{
+	TpCamera();
+	tpPhase=0;
+	tpK=0;
+	tpB=0;
+	tpHold=0;
+	tpFade=0;
+	tpFirst=first;
+	if(first)
+		for(int y=0;y<tpH;y++)
+			for(int x=0;x<tpW;x++)
+				tpNew[y*PIX_W+x]=tpCol[y*PIX_W+x];
+}
+
+void TpInit()
+{
+	for(int y=0;y<8;y++)
+		for(int x=0;x<8;x++)
+		{
+			int v=0;
+			for(int i=0;i<3;i++)
+			{
+				int bx=(x>>i)&1;
+				int by=(y>>i)&1;
+				v=v*4+2*(bx^by)+by;
+			}
+			tpBx[v]=x;
+			tpBy[v]=y;
+		}
+	for(int i=0;i<PIX_N;i++)
+	{
+		tpCol[i]=0xdccdd4;
+		tpNew[i]=0xdccdd4;
+		tpEdge[i]=0;
+	}
+	tpW=0;
+	tpH=0;
+	tpSeenW=0;
+	tpSeenH=0;
+	TpBegin(1);
+}
+
+// A new view: the camera somewhere round the teapot, the light elsewhere.
+void TpNew()
+{
+	tpA2=(ToyRandom()%628)*0.01;
+	tpA1=(0.47+(ToyRandom()%30)*0.01)*3.14159265;
+	tpLo=(ToyRandom()%280)*0.01-1.4;
+	TpBegin(1);
+}
+
+// Turns the camera by da round the teapot and dh up or down.
+void TpTurn(float da, float dh)
+{
+	tpA2=tpA2+da;
+	tpA1=tpA1+dh;
+	if(tpA1<1.48)tpA1=1.48;
+	if(tpA1>2.67)tpA1=2.67;
+	TpBegin(1);
+}
+
+// One pixel of pass tpK in block tpB; 0 when the pass is over.
+int TpNextPixel()
+{
+	int bw=(tpW+7)/8;
+	int bh=(tpH+7)/8;
+	while(tpB<bw*bh)
+	{
+		int x=(tpB%bw)*8+tpBx[tpK];
+		int y=(tpB/bw)*8+tpBy[tpK];
+		tpB++;
+		if((x<tpW)&&(y<tpH))
+		{
+			int c=TpShade(x+0.5,y+0.5);
+			int s=1;
+			if(tpFirst)
+			{
+				if(tpK==0)s=8;
+				else if(tpK<4)s=4;
+				else if(tpK<16)s=2;
+			}
+			for(int j=y;(j<y+s)&&(j<tpH);j++)
+				for(int i=x;(i<x+s)&&(i<tpW);i++)
+					tpNew[j*PIX_W+i]=c;
+			return 1;
+		}
+	}
+	return 0;
+}
+
+// How far apart two colours are.
+int TpDiff(int a, int b)
+{
+	int d=0;
+	for(int s=0;s<24;s+=8)
+	{
+		int e=((a>>s)&255)-((b>>s)&255);
+		if(e<0)e=-e;
+		d+=e;
+	}
+	return d;
+}
+
+// Marks the pixels next to a sharp change for four samples.
+void TpMarkEdges()
+{
+	for(int y=0;y<tpH;y++)
+		for(int x=0;x<tpW;x++)
+			tpEdge[y*PIX_W+x]=0;
+	for(int y=0;y<tpH;y++)
+		for(int x=0;x<tpW;x++)
+		{
+			int i=y*PIX_W+x;
+			if(x+1<tpW)
+				if(TpDiff(tpNew[i],tpNew[i+1])>60)
+				{
+					tpEdge[i]=1;
+					tpEdge[i+1]=1;
+				}
+			if(y+1<tpH)
+				if(TpDiff(tpNew[i],tpNew[i+PIX_W])>60)
+				{
+					tpEdge[i]=1;
+					tpEdge[i+PIX_W]=1;
+				}
+		}
+}
+
+// Four samples in a rotated grid, averaged.
+int TpSuper(int x, int y)
+{
+	int r=0;
+	int g=0;
+	int b=0;
+	for(int k=0;k<4;k++)
+	{
+		float ox=0.125+0.25*k;
+		float oy=0.375;
+		if(k==1)oy=0.875;
+		if(k==2)oy=0.125;
+		if(k==3)oy=0.625;
+		int c=TpShade(x+ox,y+oy);
+		r+=(c>>16)&255;
+		g+=(c>>8)&255;
+		b+=c&255;
+	}
+	return (((r+2)/4)<<16)|(((g+2)/4)<<8)|((b+2)/4);
+}
+
+// Stretches the picture shown from ow x oh to the size being rendered.
+void TpResize(int ow, int oh)
+{
+	if((ow<=0)||(oh<=0))return;
+	for(int y=0;y<oh;y++)
+		for(int x=0;x<ow;x++)
+			tpNew[y*PIX_W+x]=tpCol[y*PIX_W+x];
+	for(int y=0;y<tpH;y++)
+		for(int x=0;x<tpW;x++)
+			tpCol[y*PIX_W+x]=tpNew[(y*oh/tpH)*PIX_W+x*ow/tpW];
+}
+
+// Renders for about 30 ms, then returns; moves the view on when a picture is done.
+void TpFrame()
+{
+	if(tpSeenW>0)
+	{
+		if((tpSeenW!=tpW)||(tpSeenH!=tpH))
+		{
+			int ow=tpW;
+			int oh=tpH;
+			tpW=tpSeenW;
+			tpH=tpSeenH;
+			TpResize(ow,oh);
+			TpBegin(1);
+		}
+		tpSeenW=0;
+		tpSeenH=0;
+	}
+	if(tpW<=0)return;
+	if(tpPhase==3)
+	{
+		tpFade++;
+		if(tpFade>=TP_FADE)
+		{
+			for(int y=0;y<tpH;y++)
+				for(int x=0;x<tpW;x++)
+					tpCol[y*PIX_W+x]=tpNew[y*PIX_W+x];
+			tpPhase=4;
+		}
+		return;
+	}
+	if(tpPhase==4)
+	{
+		tpHold++;
+		if(tpHold>=TP_HOLD)
+		{
+			tpA2=tpA2+0.35;
+			tpA1=1.728+0.3*sin(tpA2*0.43);
+			tpLo=1.2*sin(tpA2*0.31);
+			TpBegin(0);
+		}
+		return;
+	}
+	int end=term_ms()+30;
+	while((term_ms()<end)&&(tpPhase<3))
+	{
+		if(tpPhase==0)
+		{
+			for(int n=0;n<16;n++)
+				if(tpPhase==0)
+					if(!TpNextPixel())
+					{
+						tpK++;
+						tpB=0;
+						if(tpK>=64)tpPhase=1;
+					}
+		}
+		else if(tpPhase==1)
+		{
+			TpMarkEdges();
+			tpPhase=2;
+			tpB=0;
+		}
+		else
+		{
+			int n=0;
+			while((n<4)&&(tpB<tpW*tpH))
+			{
+				int x=tpB%tpW;
+				int y=tpB/tpW;
+				if(tpEdge[y*PIX_W+x])
+				{
+					tpNew[y*PIX_W+x]=TpSuper(x,y);
+					n++;
+				}
+				tpB++;
+			}
+			if(tpB>=tpW*tpH)
+			{
+				tpPhase=3;
+				if(tpFirst)tpFade=TP_FADE;
+			}
+		}
+	}
+}
+
+void TpDraw(int w, int h)
+{
+	if(w*h>tpSeenW*tpSeenH)
+	{
+		tpSeenW=w;
+		tpSeenH=h;
+	}
+	if(tpW<=0)
+	{
+		for(int y=0;y<h;y++)
+			for(int x=0;x<w;x++)
+				svPix[y*PIX_W+x]=0xdccdd4;
+		return;
+	}
+	// on screen while it builds, fading in over the old one, or the old one
+	int f=0;
+	if(tpFirst&&(tpPhase<4))f=256;
+	else if(tpPhase==3)f=tpFade*256/TP_FADE;
+	for(int y=0;y<h;y++)
+	{
+		int sy=y*tpH/h;
+		for(int x=0;x<w;x++)
+		{
+			int i=sy*PIX_W+x*tpW/w;
+			int c=tpCol[i];
+			if(f>=256)c=tpNew[i];
+			else if(f>0)c=ToyMix(c,tpNew[i],f);
+			svPix[y*PIX_W+x]=c;
 		}
 	}
 }
@@ -4096,6 +5581,8 @@ void SvInit()
 	ToyRamp(&svPlasma[0],256,"005 055 050 550 500 505",1);
 	RdInit();
 	FdInit();
+	DgNew();
+	TpInit();
 	LmMake(ToyRandom()%4);
 	mzFade=0;
 	mzMapOn=0;
@@ -4485,6 +5972,8 @@ void SvStep()
 	if(SvShown(SV_OBJ))ObFrame();
 	if(SvShown(SV_PRINT))PrFrame();
 	if(SvShown(SV_SOLVE))MsFrame();
+	if(SvShown(SV_GROW))DgFrame();
+	if(SvShown(SV_TEAPOT))TpFrame();
 	for(int i=0;i<SV_NSTARS;i++)
 	{
 		svZ[i]=svZ[i]-0.012;
@@ -4594,7 +6083,7 @@ void SvDraw(int kind, int x0, int y0, int wc, int hc)
 			}
 		return;
 	}
-	if((kind==SV_REACT)||(kind==SV_FLUID)||(kind==SV_LAND)||(kind==SV_MAZE)||(kind==SV_OBJ)||(kind==SV_NYAN)||(kind==SV_PLASMA)||(kind==SV_FLAME)||(kind==SV_SOLVE))
+	if((kind==SV_REACT)||(kind==SV_FLUID)||(kind==SV_LAND)||(kind==SV_MAZE)||(kind==SV_OBJ)||(kind==SV_NYAN)||(kind==SV_PLASMA)||(kind==SV_FLAME)||(kind==SV_SOLVE)||(kind==SV_GROW)||(kind==SV_TEAPOT))
 	{
 		if(kind==SV_PLASMA)PlasmaDraw(w,h);
 		else if(kind==SV_FLAME)FlameDraw(w,h);
@@ -4604,6 +6093,8 @@ void SvDraw(int kind, int x0, int y0, int wc, int hc)
 		else if(kind==SV_OBJ)ObDraw(w,h);
 		else if(kind==SV_NYAN)NyDraw(w,h);
 		else if(kind==SV_SOLVE)MsDraw(w,h);
+		else if(kind==SV_GROW)DgDraw(w,h);
+		else if(kind==SV_TEAPOT)TpDraw(w,h);
 		else LmDraw(w,h);
 		ToyShowRgb(&svPix[0],x0,y0,w,h);
 		return;
@@ -4669,6 +6160,8 @@ char* SvName(int kind)
 	if(kind==SV_NYAN)return "Nyan cat";
 	if(kind==SV_PRINT)return "10 PRINT";
 	if(kind==SV_SOLVE)return "Maze solver";
+	if(kind==SV_GROW)return "Differential growth";
+	if(kind==SV_TEAPOT)return "Teapot";
 	return "Stars";
 }
 
@@ -4679,6 +6172,11 @@ void SvTitle(int win)
 	if(t.a==SV_REACT)snprintf(&t.title[0],48,"Reaction-diffusion: %s",RdName(rdPreset));
 	else if(t.a==SV_LAND)snprintf(&t.title[0],48,"Landscape: %s",LmName(lmWorld));
 	else if(t.a==SV_MAZE)snprintf(&t.title[0],48,"Labyrinth: %s",MzName(mzWorld));
+	else if(t.a==SV_GROW)
+	{
+		if(dgCurly)StrCpy(&t.title[0],"Differential growth: curly cord",48);
+		else StrCpy(&t.title[0],"Differential growth: coral",48);
+	}
 	else if(t.a==SV_OBJ)
 	{
 		if(obShape==5)
@@ -4701,7 +6199,9 @@ void SvTitle(int win)
 // arrows walk (the walker takes over again after five seconds), M shows the map,
 // N makes a new maze. Among the objects O shows the next object (and the next
 // molecule), M the next material, N picks both anew. 10 PRINT and the maze solver
-// start over on N.
+// start over on N. Differential growth: N a new thread, M coral or curly cord,
+// B the plate (circle, square, heart), C colours, D the inside filled or not.
+// The teapot: the arrows turn the camera round it and up or down, N a new view.
 void SvOpenWindow(int kind)
 {
 	if(kind>=SV_KINDS)kind=ToyRandom()%SV_KINDS;
@@ -4769,6 +6269,31 @@ int SvWinKey(int win, int key)
 	else if((t.a==SV_FLUID)&&(k=='r'))FdInit();
 	else if((t.a==SV_PRINT)&&(k=='n'))PrReset();
 	else if((t.a==SV_SOLVE)&&(k=='n'))MsNew();
+	else if((t.a==SV_GROW)&&(k=='n'))DgNew();
+	else if((t.a==SV_TEAPOT)&&(k=='n'))TpNew();
+	else if((t.a==SV_TEAPOT)&&(key==K_LEFT))TpTurn(-0.3,0.);
+	else if((t.a==SV_TEAPOT)&&(key==K_RIGHT))TpTurn(0.3,0.);
+	else if((t.a==SV_TEAPOT)&&(key==K_UP))TpTurn(0.,0.12);
+	else if((t.a==SV_TEAPOT)&&(key==K_DOWN))TpTurn(0.,-0.12);
+	else if((t.a==SV_GROW)&&(k=='c'))DgPalette((dgPalN+1)%5);
+	else if((t.a==SV_GROW)&&(k=='d'))dgDraw=1-dgDraw;
+	else if((t.a==SV_GROW)&&(k=='m'))
+	{
+		dgCurly=1-dgCurly;
+		dgDraw=0;
+		if(dgCurly)
+		{
+			DgPalette(4);
+			dgDraw=1;
+		}
+		else DgPalette(ToyRandom()%4);
+		DgStart();
+	}
+	else if((t.a==SV_GROW)&&(k=='b'))
+	{
+		dgPlate=(dgPlate+1)%3;
+		DgStart();
+	}
 	else return 0;
 	SvTitle(win);
 	tvDirty=1;

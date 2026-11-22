@@ -153,7 +153,9 @@ exact 24-bit colours a half cell apart, or, when the terminal has no 24-bit colo
 xterm's 256 (or its 16 with `TV_COLORS=16`) with a dither picked there: none,
 Floyd-Steinberg error diffusion or ordered (an 8x8 Bayer matrix).
 
-Run `./build_so.sh` once, then `Scinc tvdemo.cpp [file]` from this folder.
+Run `./build_so.sh` once, then `Scinc tvdemo.cpp [file]` from this folder. The
+same sources also build as native Linux programs (a separate project, tvdemo-native,
+as for t2fc).
 
 | File | What it does |
 |------|--------------|

@@ -24,7 +24,9 @@
 #define TVAPP_PASTE
 #define TVAPP_TICK
 #define TVAPP_PIXELS
+#ifndef TV_TERM_HINT                     // the native build (tvdemo-native) names itself
 #define TV_TERM_HINT "Scinc tvdemo.cpp"
+#endif
 #include "tv.h"
 #include "tvapp.h"
 #include "tvedit.h"
@@ -645,7 +647,9 @@ void DrawControls(int win)
 
 // ---------------------------------------------------------------- preferences
 
+#ifndef CFG_FILE                         // the native build keeps it elsewhere
 #define CFG_FILE "tvdemo.cfg"
+#endif
 int prefTheme=0;
 int prefScale=0;     // the pixel size of a graphic window, 0 the program's own
 int prefsThemeCtl=-1; // the theme combo box of the open Preferences
@@ -694,6 +698,8 @@ void PrefsLoad()
 		if((k>=7)&&(v[6]==5)&&(v[3]==9))svKind=SV_RANDOM;
 		if((k>=7)&&(v[6]==6)&&(v[3]==10))svKind=SV_RANDOM;
 		if((k>=7)&&(v[6]==7)&&(v[3]==11))svKind=SV_RANDOM;
+		if((k>=7)&&(v[6]==8)&&(v[3]==12))svKind=SV_RANDOM;
+		if((k>=7)&&(v[6]==9)&&(v[3]==13))svKind=SV_RANDOM;
 	}
 	if(k>=6)
 	{
@@ -722,7 +728,7 @@ void PrefsSave()
 #ifdef TV_GFX
 	prefScale=GfxScale();
 #endif
-	snprintf(&buf[0],128,"%i %i %i %i %i %i 8 %i %i %i %i %i %i %i %i\n",prefTheme,svOn,svMinutes,svKind,edLineNums,edWrap,prefScale,teDeskPick,tvSnap,tvMoreHandles,tvDlgResize,tvDeskTop&0xFFFFFF,tvDeskBottom&0xFFFFFF,tvDither);
+	snprintf(&buf[0],128,"%i %i %i %i %i %i 10 %i %i %i %i %i %i %i %i\n",prefTheme,svOn,svMinutes,svKind,edLineNums,edWrap,prefScale,teDeskPick,tvSnap,tvMoreHandles,tvDlgResize,tvDeskTop&0xFFFFFF,tvDeskBottom&0xFFFFFF,tvDither);
 	if(fs_save_begin(CFG_FILE))
 	{
 		int ok=fs_save_write(&buf[0],StrLen(&buf[0]));
@@ -758,7 +764,7 @@ void RunPrefs()
 	int on=TvAdd(win,C_CHECK,2,8,30,1,"~S~creen saver",0);
 	tvCtl[on].val=svOn;
 	TvAdd(win,C_LABEL,3,9,10,1,"~K~ind",0);
-	int kind=TvAdd(win,C_COMBO,14,9,30,1,"Stars|Plasma|Matrix|Flame|Reaction-diffusion|Fluid|Landscape|Labyrinth|Objects|Nyan cat|10 PRINT|Maze solver|Random",0);
+	int kind=TvAdd(win,C_COMBO,14,9,30,1,"Stars|Plasma|Matrix|Flame|Reaction-diffusion|Fluid|Landscape|Labyrinth|Objects|Nyan cat|10 PRINT|Maze solver|Differential growth|Teapot|Random",0);
 	tvCtl[kind].val=svKind;
 	TvAdd(win,C_LABEL,3,11,10,1,"~A~fter",0);
 	prefMinCtl=TvAdd(win,C_SLIDER,14,11,20,1,"",0);
@@ -1426,8 +1432,8 @@ void OpenHelp()
 		"\n"
 		"Screen savers\n"
 		"  Stars, plasma, matrix rain, flame, reaction-diffusion, fluid,\n"
-		"  landscape, labyrinth, objects, a nyan cat, 10 PRINT and a\n"
-		"  maze solver,\n"
+		"  landscape, labyrinth, objects, a nyan cat, 10 PRINT, a maze\n"
+		"  solver, differential growth and a teapot,\n"
 		"  full screen after the idle time set in Options, Preferences, or\n"
 		"  at once from Options, Start screen saver. Start saver in a window\n"
 		"  (or Saver in a window in the = menu) opens one in a window, where\n"
@@ -1453,6 +1459,15 @@ void OpenHelp()
 		"  Maze solver carves a maze by a random walk (its path blue),\n"
 		"  then searches it from the top left to the bottom right (the\n"
 		"  path green, dead ends brown): N starts a new maze.\n"
+		"  Differential growth grows a closed thread that pushes itself\n"
+		"  away, so it folds into coral-like strands that fill the plate,\n"
+		"  or, as a curly cord, into loose meanders with little loops: N a\n"
+		"  new thread, M coral or curly cord, B the plate (circle, square,\n"
+		"  heart), C colours, D the inside filled or not.\n"
+		"  Teapot ray marches a teapot made of a signed distance field\n"
+		"  over a floor of arrows. A picture takes a few seconds, so it\n"
+		"  builds up and then dissolves into the next view: the arrows\n"
+		"  turn the camera round the teapot and up or down, N a new view.\n"
 		"\n"
 		"Options, Preferences sets the colour theme, the desktop's pattern\n"
 		"and the screen saver. The pattern can be a vertical gradient: Top\n"
@@ -1824,6 +1839,8 @@ void SaverItems(int base)
 	TvMenuItem("~N~yan cat","",base+SV_NYAN,0);
 	TvMenuItem("~1~0 PRINT","",base+SV_PRINT,0);
 	TvMenuItem("Ma~z~e solver","",base+SV_SOLVE,0);
+	TvMenuItem("~D~ifferential growth","",base+SV_GROW,0);
+	TvMenuItem("~T~eapot","",base+SV_TEAPOT,0);
 	TvMenuLine();
 	TvMenuItem("R~a~ndom","",base+SV_RANDOM,0);
 }

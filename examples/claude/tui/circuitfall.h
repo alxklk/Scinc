@@ -41,7 +41,9 @@
 #define CF_LONG 10
 
 #define CF_FLASHMS 450
+#ifndef CF_SAVE
 #define CF_SAVE "circuitfall.sav"
+#endif
 
 int cfOcc[CF_N];
 int cfMask[CF_N];
