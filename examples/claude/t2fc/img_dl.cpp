@@ -14,6 +14,10 @@
 // on a pipe, a thread here reads them at the video's pace, and each frame becomes
 // the slot's picture in turn. With neither they are not pictures.
 //
+// PDFs are shown a page at a time (img_page), drawn by poppler: libpoppler-glib,
+// opened like librsvg, or else poppler-utils' pdftoppm. Zoomed in, the part shown
+// is drawn again sharper.
+//
 // Pictures live in numbered slots and are decoded on a thread of their own, so the
 // desktop never waits for a big file: img_open starts it, img_state says when it is
 // ready. A newer img_open on the same slot wins over one still being decoded.
@@ -23,6 +27,7 @@
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -100,6 +105,13 @@ struct Picture
 	int h=0;
 	std::string format;
 	std::vector<Frame> frames;
+	// a page of a PDF: which of how many, the size it is shown at in points (turned
+	// as the page and img_rotate say), and img_rotate's quarter turns
+	int page=-1;
+	int pages=0;
+	double ptW=0;
+	double ptH=0;
+	int rot=0;
 };
 
 struct Slot
@@ -120,6 +132,14 @@ struct Slot
 	double cacheKeyF[4]={0,0,0,0};
 	int version=0;             // bumped by every change to pic
 	std::shared_ptr<struct Video> vid;   // the video playing here
+	std::shared_ptr<struct Doc> doc;     // the PDF shown here
+	// a part of the PDF page drawn sharper, for zooming in: its pixels are those
+	// from tileX,tileY on of the page drawn tileFW*tileFH pixels big
+	std::shared_ptr<Picture> tile;
+	int tileX=0;
+	int tileY=0;
+	int tileFW=0;
+	int tileFH=0;
 	int vMaxW=480;             // what img_video_opts set for the next video
 	int vMaxH=360;
 	int vFps=12;
@@ -1240,9 +1260,671 @@ static void videoStop(Slot& sl)
 	v->cv.notify_all();
 }
 
+// ---------------------------------------------------------------- PDF
+// A PDF is shown a page at a time. The page is drawn by poppler, through
+// libpoppler-glib opened at run time like librsvg (no headers needed), or, on a
+// machine without it, by poppler-utils' pdftoppm (with pdfinfo for the pages). With
+// neither PDFs are not pictures. T2FC_PDF=poppler, pdftoppm or none picks one.
+//
+// The page's picture is the page at 96 dots an inch (so 100% is its size on paper,
+// as browsers show it); a view that zooms in past that asks for the part it shows
+// drawn sharper (the slot's tile), and shows the page meanwhile. A thread of the
+// slot's own draws: the page asked for (img_page), the parts asked for, and then the
+// pages before and after, so that turning to them is quick.
+#include <poll.h>
+
+#define PDF_NONE 0
+#define PDF_POPPLER 1
+#define PDF_TOOLS 2
+#define PDF_DPI 96.0
+#define PDF_MAXSIDE 4096       // the page's picture is no longer than this
+#define PDF_TILEPX 40000000.0  // a sharper part has no more pixels than this
+#define PDF_MAXZOOM 16.0       // nor is it drawn more than this many times bigger
+#define PDF_CACHE 6            // pages kept drawn
+
+static void* (*popNewFromFile)(const char*,const char*,SvgError**)=nullptr;
+static int (*popNPages)(void*)=nullptr;
+static void* (*popGetPage)(void*,int)=nullptr;
+static void (*popPageSize)(void*,double*,double*)=nullptr;
+static void (*popRender)(void*,void*)=nullptr;
+static void (*gUnref)(void*)=nullptr;
+static void (*gErrorFree)(SvgError*)=nullptr;
+static char* (*gToUri)(const char*,const char*,SvgError**)=nullptr;
+static void (*gFree)(void*)=nullptr;
+static void* (*pcSurfaceCreate)(int,int,int)=nullptr;
+static void* (*pcCreate)(void*)=nullptr;
+static void (*pcDestroy)(void*)=nullptr;
+static void (*pcTranslate)(void*,double,double)=nullptr;
+static void (*pcScale)(void*,double,double)=nullptr;
+static void (*pcSetRgb)(void*,double,double,double)=nullptr;
+static void (*pcPaint)(void*)=nullptr;
+static void (*pcSurfaceFlush)(void*)=nullptr;
+static void (*pcSurfaceDestroy)(void*)=nullptr;
+static int (*pcSurfaceStatus)(void*)=nullptr;
+static unsigned char* (*pcSurfaceData)(void*)=nullptr;
+static int (*pcSurfaceStride)(void*)=nullptr;
+
+static bool popplerLoad()
+{
+	void* h=dlopen("libpoppler-glib.so.8",RTLD_NOW|RTLD_LOCAL);
+	if(!h)h=dlopen("libpoppler-glib.so",RTLD_NOW|RTLD_LOCAL);
+	if(!h)return false;
+	#define PDF_SYM(v,name) *(void**)&v=dlsym(h,name)
+	PDF_SYM(popNewFromFile,"poppler_document_new_from_file");
+	PDF_SYM(popNPages,"poppler_document_get_n_pages");
+	PDF_SYM(popGetPage,"poppler_document_get_page");
+	PDF_SYM(popPageSize,"poppler_page_get_size");
+	PDF_SYM(popRender,"poppler_page_render");
+	PDF_SYM(gUnref,"g_object_unref");
+	PDF_SYM(gErrorFree,"g_error_free");
+	PDF_SYM(gToUri,"g_filename_to_uri");
+	PDF_SYM(gFree,"g_free");
+	PDF_SYM(pcSurfaceCreate,"cairo_image_surface_create");
+	PDF_SYM(pcCreate,"cairo_create");
+	PDF_SYM(pcDestroy,"cairo_destroy");
+	PDF_SYM(pcTranslate,"cairo_translate");
+	PDF_SYM(pcScale,"cairo_scale");
+	PDF_SYM(pcSetRgb,"cairo_set_source_rgb");
+	PDF_SYM(pcPaint,"cairo_paint");
+	PDF_SYM(pcSurfaceFlush,"cairo_surface_flush");
+	PDF_SYM(pcSurfaceDestroy,"cairo_surface_destroy");
+	PDF_SYM(pcSurfaceStatus,"cairo_surface_status");
+	PDF_SYM(pcSurfaceData,"cairo_image_surface_get_data");
+	PDF_SYM(pcSurfaceStride,"cairo_image_surface_get_stride");
+	#undef PDF_SYM
+	return popNewFromFile&&popNPages&&popGetPage&&popPageSize&&popRender&&gUnref&&
+		gErrorFree&&gToUri&&gFree&&pcSurfaceCreate&&pcCreate&&pcDestroy&&pcTranslate&&
+		pcScale&&pcSetRgb&&pcPaint&&pcSurfaceFlush&&pcSurfaceDestroy&&pcSurfaceStatus&&
+		pcSurfaceData&&pcSurfaceStride;
+}
+
+static int pdfState=-1;
+static std::mutex pdfLock;
+
+static int pdfEngine()
+{
+	std::lock_guard<std::mutex> lk(pdfLock);
+	if(pdfState>=0)return pdfState;
+	const char* want=getenv("T2FC_PDF");
+	bool tools=onPath("pdftoppm")&&onPath("pdfinfo");
+	pdfState=PDF_NONE;
+	if(want&&!strcmp(want,"none"))pdfState=PDF_NONE;
+	else if(want&&!strcmp(want,"pdftoppm"))pdfState=tools?PDF_TOOLS:PDF_NONE;
+	else if(popplerLoad())pdfState=PDF_POPPLER;
+	else if(want&&!strcmp(want,"poppler"))pdfState=PDF_NONE;
+	else if(tools)pdfState=PDF_TOOLS;
+	return pdfState;
+}
+
+// A PDF by its first bytes: "%PDF-" at the start (after a little junk, as readers
+// allow, when the name ends in .pdf).
+static bool sniffPdf(const uint8_t* d, size_t n, const char* path)
+{
+	if((n>=5)&&!memcmp(d,"%PDF-",5))return true;
+	if(!hasExt(path,".pdf"))return false;
+	for(size_t i=0;i+5<=n;i++)
+		if(!memcmp(d+i,"%PDF-",5))return true;
+	return false;
+}
+
+struct Doc
+{
+	std::mutex m;              // after the slot's lock, never the other way round
+	std::condition_variable cv;
+	bool stop=false;
+	pid_t pid=0;               // pdftoppm or pdfinfo, while it runs
+	std::string path;
+	int engine=PDF_NONE;
+	// asked for
+	int want=0;                // the page
+	int rot=0;                 // img_rotate's quarter turns
+	bool tileAsk=false;        // a sharper part: of the page drawn tFW*tFH big (turned
+	int tPage=0;               // by tRot), tW*tH pixels from tX,tY on
+	int tRot=0;
+	int tFW=0,tFH=0,tX=0,tY=0,tW=0,tH=0;
+	int lastFW=0,lastFH=0,lastX=0,lastY=0,lastW=0,lastH=0;   // the last part asked for
+	bool working=false;        // draws what is asked for
+	// shown
+	int shownPage=-1;
+	int shownRot=0;
+	// the thread's own
+	int pages=0;
+	void* pdoc=nullptr;        // poppler's document
+	std::vector<double> ptW;   // the pages' sizes in points, as the page turns itself
+	std::vector<double> ptH;
+	std::vector<int> pageRot;  // and how it does (pdftoppm needs it)
+	std::vector<std::pair<int,std::shared_ptr<Picture>>> cache;   // drawn pages, latest last
+};
+
+// Runs a program to its end with what it writes to out and err; false when it could
+// not be started or did not end well. d, when given, can kill it.
+static bool runCollect(std::vector<std::string> args, std::string& out, std::string& err, Doc* d)
+{
+	int fo=-1,fe=-1;
+	pid_t pid=spawnProg(args,fo,fe);
+	if(!pid)
+	{
+		err=args[0]+" could not be started.";
+		return false;
+	}
+	if(d)
+	{
+		std::lock_guard<std::mutex> lk(d->m);
+		d->pid=pid;
+		if(d->stop)kill(pid,SIGKILL);
+	}
+	pollfd fds[2]={{fo,POLLIN,0},{fe,POLLIN,0}};
+	int open=2;
+	std::vector<char> buf(1<<16);
+	while(open>0)
+	{
+		if(poll(fds,2,-1)<0)
+		{
+			if(errno==EINTR)continue;
+			break;
+		}
+		for(int i=0;i<2;i++)
+		{
+			if((fds[i].fd<0)||!fds[i].revents)continue;
+			ssize_t r=read(fds[i].fd,buf.data(),buf.size());
+			if(r>0)(i?err:out).append(buf.data(),r);
+			else if((r==0)||(errno!=EINTR))
+			{
+				close(fds[i].fd);
+				fds[i].fd=-1;
+				open--;
+			}
+		}
+	}
+	for(int i=0;i<2;i++)
+		if(fds[i].fd>=0)close(fds[i].fd);
+	int st=0;
+	pid_t w;
+	do w=waitpid(pid,&st,0);
+	while((w<0)&&(errno==EINTR));
+	if(d)
+	{
+		std::lock_guard<std::mutex> lk(d->m);
+		d->pid=0;
+	}
+	return (w==pid)&&WIFEXITED(st)&&(WEXITSTATUS(st)==0);
+}
+
+// The last line a program wrote, for an error.
+static std::string lastLine(const std::string& t, const char* otherwise)
+{
+	size_t e=t.find_last_not_of("\r\n \t");
+	if(e==std::string::npos)return otherwise;
+	size_t b=t.find_last_of('\n',e);
+	b=(b==std::string::npos)?0:b+1;
+	return t.substr(b,e+1-b);
+}
+
+static bool docOpen(Doc& d, std::string& err)
+{
+	if(d.engine==PDF_POPPLER)
+	{
+		SvgError* e=nullptr;
+		std::string full=d.path;
+		char* rp=realpath(d.path.c_str(),nullptr);
+		if(rp)
+		{
+			full=rp;
+			free(rp);
+		}
+		char* uri=gToUri(full.c_str(),nullptr,&e);
+		if(!uri)
+		{
+			err=(e&&e->message)?e->message:"The file could not be named.";
+			if(e)gErrorFree(e);
+			return false;
+		}
+		d.pdoc=popNewFromFile(uri,nullptr,&e);
+		gFree(uri);
+		if(!d.pdoc)
+		{
+			err=(e&&e->message)?e->message:"This PDF file could not be read.";
+			if(e)gErrorFree(e);
+			return false;
+		}
+		int n=popNPages(d.pdoc);
+		for(int k=0;k<n;k++)
+		{
+			double w=0,h=0;
+			void* pg=popGetPage(d.pdoc,k);
+			if(pg)
+			{
+				popPageSize(pg,&w,&h);
+				gUnref(pg);
+			}
+			d.ptW.push_back(w>0?w:612);
+			d.ptH.push_back(h>0?h:792);
+			d.pageRot.push_back(0);
+		}
+	}
+	else
+	{
+		std::string out,e;
+		runCollect({"pdfinfo","-f","1","-l","2147483647",d.path},out,e,&d);
+		size_t at=0;
+		while(at<out.size())
+		{
+			size_t nl=out.find('\n',at);
+			if(nl==std::string::npos)nl=out.size();
+			std::string l=out.substr(at,nl-at);
+			at=nl+1;
+			int k=0;
+			double w=0,h=0;
+			int r=0;
+			if(sscanf(l.c_str(),"Page %d size: %lf x %lf",&k,&w,&h)==3)
+			{
+				if((k<1)||(k>1000000))continue;
+				if((int)d.ptW.size()<k)
+				{
+					d.ptW.resize(k,612);
+					d.ptH.resize(k,792);
+					d.pageRot.resize(k,0);
+				}
+				d.ptW[k-1]=w>0?w:612;
+				d.ptH[k-1]=h>0?h:792;
+			}
+			else if((sscanf(l.c_str(),"Page %d rot: %d",&k,&r)==2)&&(k>=1)&&(k<=(int)d.pageRot.size()))
+			{
+				r=((r%360)+360)%360;
+				d.pageRot[k-1]=r;
+				if((r==90)||(r==270))std::swap(d.ptW[k-1],d.ptH[k-1]);
+			}
+		}
+		if(d.ptW.empty())
+		{
+			err=lastLine(e,"This PDF file could not be read.");
+			return false;
+		}
+	}
+	if(d.ptW.empty())
+	{
+		err="This PDF file has no pages.";
+		return false;
+	}
+	d.pages=(int)d.ptW.size();
+	return true;
+}
+
+// Draws page pg (as it turns itself) fw*fh pixels big and gives the w*h of them from
+// x,y on, opaque, on white paper.
+static bool docDraw(Doc& d, int pg, int fw, int fh, int x, int y, int w, int h, Picture& p, std::string& err)
+{
+	p.w=w;
+	p.h=h;
+	Frame f;
+	f.rgba.resize((size_t)w*h*4);
+	if(d.engine==PDF_POPPLER)
+	{
+		void* page=popGetPage(d.pdoc,pg);
+		if(!page)
+		{
+			err="This page could not be read.";
+			return false;
+		}
+		void* surf=pcSurfaceCreate(1,w,h);   // CAIRO_FORMAT_RGB24
+		if(pcSurfaceStatus(surf))
+		{
+			pcSurfaceDestroy(surf);
+			gUnref(page);
+			err="Not enough memory for this page.";
+			return false;
+		}
+		void* cr=pcCreate(surf);
+		pcSetRgb(cr,1,1,1);
+		pcPaint(cr);
+		pcTranslate(cr,-x,-y);
+		pcScale(cr,fw/d.ptW[pg],fh/d.ptH[pg]);
+		popRender(page,cr);
+		pcDestroy(cr);
+		pcSurfaceFlush(surf);
+		const unsigned char* src=pcSurfaceData(surf);
+		int stride=pcSurfaceStride(surf);
+		for(int j=0;j<h;j++)
+		{
+			const uint32_t* row=(const uint32_t*)(src+(size_t)j*stride);
+			uint8_t* o=&f.rgba[(size_t)j*w*4];
+			for(int i=0;i<w;i++)
+			{
+				uint32_t v=row[i];
+				o[i*4]=(v>>16)&255;
+				o[i*4+1]=(v>>8)&255;
+				o[i*4+2]=v&255;
+				o[i*4+3]=255;
+			}
+		}
+		pcSurfaceDestroy(surf);
+		gUnref(page);
+	}
+	else
+	{
+		// pdftoppm's size is of the page before it turns itself, the part after
+		int sx=fw;
+		int sy=fh;
+		if((d.pageRot[pg]==90)||(d.pageRot[pg]==270))std::swap(sx,sy);
+		std::string out,e;
+		std::vector<std::string> args={"pdftoppm","-f",std::to_string(pg+1),"-l",std::to_string(pg+1),
+			"-scale-to-x",std::to_string(sx),"-scale-to-y",std::to_string(sy),"-x",std::to_string(x),
+			"-y",std::to_string(y),"-W",std::to_string(w),"-H",std::to_string(h),d.path};
+		runCollect(args,out,e,&d);
+		// "P6 w h 255" and the pixels
+		size_t at=0;
+		int num[3]={0,0,0};
+		bool ok=(out.size()>2)&&(out[0]=='P')&&(out[1]=='6');
+		at=2;
+		for(int k=0;(k<3)&&ok;k++)
+		{
+			while((at<out.size())&&isspace((unsigned char)out[at]))at++;
+			if((at>=out.size())||!isdigit((unsigned char)out[at]))ok=false;
+			while((at<out.size())&&isdigit((unsigned char)out[at]))num[k]=num[k]*10+(out[at++]-'0');
+		}
+		at++;
+		if(!ok||(num[2]!=255)||(num[0]<=0)||(num[1]<=0)||(out.size()<at+(size_t)num[0]*num[1]*3))
+		{
+			err=lastLine(e,"pdftoppm could not draw this page.");
+			return false;
+		}
+		// what it gives may be a pixel short of what was asked for at the edges
+		std::fill(f.rgba.begin(),f.rgba.end(),255);
+		const uint8_t* src=(const uint8_t*)out.data()+at;
+		int cw=std::min(w,num[0]);
+		int ch=std::min(h,num[1]);
+		for(int j=0;j<ch;j++)
+			for(int i=0;i<cw;i++)
+			{
+				const uint8_t* q=src+((size_t)j*num[0]+i)*3;
+				uint8_t* o=&f.rgba[((size_t)j*w+i)*4];
+				o[0]=q[0];
+				o[1]=q[1];
+				o[2]=q[2];
+			}
+	}
+	p.frames.clear();
+	p.frames.push_back(std::move(f));
+	return true;
+}
+
+// The size of page pg's picture.
+static void docPageSize(const Doc& d, int pg, int& w, int& h)
+{
+	double k=PDF_DPI/72.0;
+	double longer=std::max(d.ptW[pg],d.ptH[pg]);
+	if(longer*k>PDF_MAXSIDE)k=PDF_MAXSIDE/longer;
+	w=std::max(1,(int)std::lround(d.ptW[pg]*k));
+	h=std::max(1,(int)std::lround(d.ptH[pg]*k));
+}
+
+// Page pg drawn, from the pages kept or anew (and then kept); not turned by rot.
+static std::shared_ptr<Picture> docPage(Doc& d, int pg, std::string& err)
+{
+	for(size_t i=0;i<d.cache.size();i++)
+		if(d.cache[i].first==pg)
+		{
+			auto c=d.cache[i];
+			d.cache.erase(d.cache.begin()+i);
+			d.cache.push_back(c);
+			return c.second;
+		}
+	auto p=std::make_shared<Picture>();
+	int w,h;
+	docPageSize(d,pg,w,h);
+	if(!docDraw(d,pg,w,h,0,0,w,h,*p,err))return nullptr;
+	p->format="PDF";
+	p->page=pg;
+	p->pages=d.pages;
+	p->ptW=d.ptW[pg];
+	p->ptH=d.ptH[pg];
+	d.cache.push_back({pg,p});
+	if(d.cache.size()>PDF_CACHE)d.cache.erase(d.cache.begin());
+	return p;
+}
+
+static const int rotCode[4]={1,6,3,8};   // quarter turns as orient's EXIF orientations
+
+// p turned by rot quarter turns clockwise, a copy.
+static std::shared_ptr<Picture> docTurn(const Picture& p, int rot)
+{
+	auto t=std::make_shared<Picture>(p);
+	orient(*t,rotCode[rot&3]);
+	if(rot&1)std::swap(t->ptW,t->ptH);
+	t->rot=rot&3;
+	return t;
+}
+
+// Ends the PDF of a slot whose lock is held.
+static void docStop(Slot& sl)
+{
+	sl.tile.reset();
+	if(!sl.doc)return;
+	std::shared_ptr<Doc> d=sl.doc;
+	sl.doc.reset();
+	std::lock_guard<std::mutex> lk(d->m);
+	d->stop=true;
+	if(d->pid)kill(d->pid,SIGKILL);
+	d->cv.notify_all();
+}
+
+static void docRun(int s, std::shared_ptr<Doc> d)
+{
+	Slot& sl=slots[s];
+	std::string err;
+	bool ok=docOpen(*d,err);
+	if(ok)
+	{
+		std::lock_guard<std::mutex> lk(d->m);
+		if(d->want>=d->pages)d->want=d->pages-1;
+		if(d->want<0)d->want=0;
+	}
+	else
+	{
+		std::lock_guard<std::mutex> lk(sl.m);
+		if(sl.doc==d)
+		{
+			sl.state=-1;
+			sl.err=err;
+			sl.version++;
+		}
+	}
+	while(ok)
+	{
+		int job=0;                 // 1 the page, 2 a sharper part, 3 a page ahead
+		int page=0,rot=0,fw=0,fh=0,x=0,y=0,w=0,h=0;
+		{
+			std::unique_lock<std::mutex> lk(d->m);
+			while(!d->stop)
+			{
+				page=d->want;
+				rot=d->rot;
+				if((page!=d->shownPage)||(rot!=d->shownRot))job=1;
+				else if(d->tileAsk)
+				{
+					job=2;
+					d->tileAsk=false;
+					page=d->tPage;
+					rot=d->tRot;
+					fw=d->tFW;
+					fh=d->tFH;
+					x=d->tX;
+					y=d->tY;
+					w=d->tW;
+					h=d->tH;
+				}
+				else
+				{
+					// the pages after and before
+					for(int k : {page+1,page-1,page+2})
+					{
+						if((k<0)||(k>=d->pages))continue;
+						bool kept=false;
+						for(auto& c : d->cache)
+							if(c.first==k)kept=true;
+						if(!kept)
+						{
+							job=3;
+							page=k;
+							break;
+						}
+					}
+				}
+				if(job)break;
+				d->working=false;
+				d->cv.wait(lk);
+			}
+			if(d->stop)break;
+			d->working=job!=3;
+		}
+		if(job==3)
+		{
+			std::string e;
+			docPage(*d,page,e);
+			continue;
+		}
+		if(job==1)
+		{
+			std::shared_ptr<Picture> p=docPage(*d,page,err);
+			std::shared_ptr<Picture> t=p?docTurn(*p,rot):nullptr;
+			std::lock_guard<std::mutex> lk(sl.m);
+			if(sl.doc!=d)break;
+			std::lock_guard<std::mutex> dl(d->m);
+			if((d->want!=page)||(d->rot!=rot))continue;   // asked for another meanwhile
+			if(t)
+			{
+				sl.pic=t;
+				sl.state=2;
+				sl.err.clear();
+			}
+			else if(sl.state!=2)
+			{
+				sl.state=-1;
+				sl.err=err;
+			}
+			sl.tile.reset();
+			sl.version++;
+			d->shownPage=page;
+			d->shownRot=rot;
+			d->lastFW=0;
+			continue;
+		}
+		// a sharper part: drawn as the page is before rot turns it
+		int uw=fw,uh=fh,ux=x,uy=y,uw2=w,uh2=h;
+		if(rot&1)
+		{
+			std::swap(uw,uh);
+			std::swap(uw2,uh2);
+		}
+		if(rot==1){ux=y;uy=uh-x-w;}
+		else if(rot==2){ux=uw-x-w;uy=uh-y-h;}
+		else if(rot==3){ux=uw-y-h;uy=x;}
+		Picture part;
+		std::string e;
+		if(!docDraw(*d,page,uw,uh,ux,uy,uw2,uh2,part,e))continue;
+		orient(part,rotCode[rot&3]);
+		auto t=std::make_shared<Picture>(std::move(part));
+		std::lock_guard<std::mutex> lk(sl.m);
+		if(sl.doc!=d)break;
+		std::lock_guard<std::mutex> dl(d->m);
+		if((d->shownPage!=page)||(d->shownRot!=rot))continue;
+		sl.tile=t;
+		sl.tileX=x;
+		sl.tileY=y;
+		sl.tileFW=fw;
+		sl.tileFH=fh;
+		sl.version++;
+	}
+	{
+		std::lock_guard<std::mutex> lk(d->m);
+		d->working=false;
+	}
+	if(d->pdoc)gUnref(d->pdoc);
+	d->pdoc=nullptr;
+	d->cache.clear();
+}
+
+// The part of the page a view shows, x0,y0 to x1,y1 in its picture's pixels at
+// scale of them a screen pixel, in the pixels of the page drawn fw*fh big.
+static void docSpan(const Picture& p, int fw, int fh, double x0, double y0, double x1, double y1,
+	int& a0, int& b0, int& a1, int& b1)
+{
+	double kx=(double)fw/p.w;
+	double ky=(double)fh/p.h;
+	a0=std::max(0,(int)std::floor(std::max(0.0,x0)*kx));
+	b0=std::max(0,(int)std::floor(std::max(0.0,y0)*ky));
+	a1=std::min(fw,(int)std::ceil(std::min((double)p.w,x1)*kx));
+	b1=std::min(fh,(int)std::ceil(std::min((double)p.h,y1)*ky));
+}
+
+// With the slot's lock held, for a view of PDF page p from x0,y0 to x1,y1 at scale:
+// asks for that part drawn sharper when the page's picture is not sharp enough and
+// the tile is not that part.
+static void docAsk(Slot& sl, const Picture& p, double x0, double y0, double x1, double y1, double scale)
+{
+	std::shared_ptr<Doc> d=sl.doc;
+	if(!d||(p.page<0)||!(scale>0)||(scale>=0.95))return;
+	double k=std::min(PDF_MAXZOOM,1.0/scale);
+	double mw=(std::min((double)p.w,x1)-std::max(0.0,x0))*0.25;
+	double mh=(std::min((double)p.h,y1)-std::max(0.0,y0))*0.25;
+	if((mw<=0)||(mh<=0))return;
+	int fw=0,fh=0,a0=0,b0=0,a1=0,b1=0;
+	for(int pass=0;pass<4;pass++)
+	{
+		fw=std::max(1,(int)std::lround(p.w*k));
+		fh=std::max(1,(int)std::lround(p.h*k));
+		docSpan(p,fw,fh,x0-mw,y0-mh,x1+mw,y1+mh,a0,b0,a1,b1);
+		double area=(double)(a1-a0)*(b1-b0);
+		if(area<=PDF_TILEPX)break;
+		if(pass==0)
+		{
+			mw=0;
+			mh=0;
+		}
+		else k*=std::sqrt(PDF_TILEPX/area)*0.99;
+	}
+	if((a1<=a0)||(b1<=b0))return;
+	// what the view itself needs of it
+	int v0,w0,v1,w1;
+	docSpan(p,fw,fh,x0,y0,x1,y1,v0,w0,v1,w1);
+	if(sl.tile&&(sl.tileFW==fw)&&(sl.tileFH==fh)&&(v0>=sl.tileX)&&(w0>=sl.tileY)&&
+		(v1<=sl.tileX+sl.tile->w)&&(w1<=sl.tileY+sl.tile->h))return;
+	std::lock_guard<std::mutex> lk(d->m);
+	if((d->lastFW==fw)&&(d->lastFH==fh)&&(v0>=d->lastX)&&(w0>=d->lastY)&&
+		(v1<=d->lastX+d->lastW)&&(w1<=d->lastY+d->lastH))return;
+	if((d->shownPage!=p.page)||(d->shownRot!=p.rot))return;
+	d->tileAsk=true;
+	d->tPage=p.page;
+	d->tRot=p.rot;
+	d->tFW=d->lastFW=fw;
+	d->tFH=d->lastFH=fh;
+	d->tX=d->lastX=a0;
+	d->tY=d->lastY=b0;
+	d->tW=d->lastW=a1-a0;
+	d->tH=d->lastH=b1-b0;
+	d->working=true;
+	d->cv.notify_all();
+}
+
+// With the slot's lock held: the tile, when it is sharper than page p and has all
+// of the view from x0,y0 to x1,y1 (its pixels are p's times *kx,*ky, less *ox,*oy).
+static std::shared_ptr<Picture> docTile(Slot& sl, const Picture& p, double x0, double y0, double x1, double y1,
+	double& kx, double& ky, int& ox, int& oy)
+{
+	if(!sl.tile||(sl.tileFW<=p.w))return nullptr;
+	int v0,w0,v1,w1;
+	docSpan(p,sl.tileFW,sl.tileFH,x0,y0,x1,y1,v0,w0,v1,w1);
+	if((v0<sl.tileX)||(w0<sl.tileY)||(v1>sl.tileX+sl.tile->w)||(w1>sl.tileY+sl.tile->h))return nullptr;
+	kx=(double)sl.tileFW/p.w;
+	ky=(double)sl.tileFH/p.h;
+	ox=sl.tileX;
+	oy=sl.tileY;
+	return sl.tile;
+}
+
 // ---------------------------------------------------------------- the API
 
-// 1 if the file looks like a picture img_open can decode.
+// 1 if the file looks like a picture (or video, or PDF) img_open can show.
 int img_is(char* path)
 {
 	FILE* f=fopen(path,"rb");
@@ -1251,6 +1933,7 @@ int img_is(char* path)
 	size_t n=fread(head,1,sizeof head,f);
 	fclose(f);
 	const char* fmt=sniff(head,n,path);
+	if(!fmt&&sniffPdf(head,n,path))return (pdfEngine()!=PDF_NONE)?1:0;
 	if(!fmt)return (sniffVideo(head,n,path)&&(videoEngine()!=ENG_NONE))?1:0;
 #ifndef HAVE_WEBP
 	if(!strcmp(fmt,"WebP"))return 0;
@@ -1259,7 +1942,7 @@ int img_is(char* path)
 	return 1;
 }
 
-// 1 if the name ends in the extension of a picture or video img_open can decode,
+// 1 if the name ends in the extension of a picture, video or PDF img_open can show,
 // any case; the file itself is not read.
 int img_ext(char* name)
 {
@@ -1273,6 +1956,7 @@ int img_ext(char* name)
 	if(hasExt(name,".webp"))return 1;
 #endif
 	if(hasExt(name,".svg")||hasExt(name,".svgz"))return svgLoad()?1:0;
+	if(hasExt(name,".pdf"))return (pdfEngine()!=PDF_NONE)?1:0;
 	for(int k=0;vids[k];k++)
 		if(hasExt(name,vids[k]))return (videoEngine()!=ENG_NONE)?1:0;
 	return 0;
@@ -1283,6 +1967,7 @@ int img_ext(char* name)
 int img_sniff(char* head, int n, char* name)
 {
 	const char* fmt=sniff((const uint8_t*)head,n<0?0:(size_t)n,name);
+	if(!fmt&&sniffPdf((const uint8_t*)head,n<0?0:(size_t)n,name))return (pdfEngine()!=PDF_NONE)?1:0;
 	if(!fmt)return (sniffVideo((const uint8_t*)head,n<0?0:(size_t)n,name)&&(videoEngine()!=ENG_NONE))?1:0;
 #ifndef HAVE_WEBP
 	if(!strcmp(fmt,"WebP"))return 0;
@@ -1297,7 +1982,7 @@ int img_open(int s, char* path)
 	if(!validSlot(s))return 0;
 	Slot& sl=slots[s];
 	// a video plays through ffmpeg instead
-	uint8_t head[16];
+	uint8_t head[64];
 	size_t hn=0;
 	FILE* f=fopen(path,"rb");
 	if(f)
@@ -1306,11 +1991,26 @@ int img_open(int s, char* path)
 		fclose(f);
 	}
 	bool video=!sniff(head,hn,path)&&sniffVideo(head,hn,path)&&(videoEngine()!=ENG_NONE);
+	bool pdf=!sniff(head,hn,path)&&sniffPdf(head,hn,path)&&(pdfEngine()!=PDF_NONE);
 	std::lock_guard<std::mutex> lk(sl.m);
 	videoStop(sl);
+	docStop(sl);
 	sl.state=1;
 	sl.pic.reset();
 	sl.version++;
+	if(pdf)
+	{
+		// a PDF is drawn a page at a time by a thread of its own
+		sl.want.clear();
+		sl.wantGen++;
+		if(!sl.busy)sl.doneGen=sl.wantGen;
+		auto d=std::make_shared<Doc>();
+		d->path=path;
+		d->engine=pdfEngine();
+		sl.doc=d;
+		std::thread(docRun,s,d).detach();
+		return 1;
+	}
 	if(video)
 	{
 		sl.want.clear();
@@ -1343,6 +2043,7 @@ void img_free(int s)
 	Slot& sl=slots[s];
 	std::lock_guard<std::mutex> lk(sl.m);
 	videoStop(sl);
+	docStop(sl);
 	sl.want.clear();
 	sl.wantGen++;
 	sl.state=0;
@@ -1381,6 +2082,9 @@ void img_format(int s, char* buf, int max)
 // (the frames as ffmpeg sends them, scaled down): 4 1 for a video, 5 the time of
 // the frame shown in ms, 6 the length in ms (0 unknown), 7 1 when paused, 8 counts
 // the frames shown, 9 and 10 the video's own width and height, 11 1 at the end.
+// For a PDF: 8 counts the changes to what is shown, 12 the pages, 13 the page shown
+// (from 0), 14 and 15 its width and height in mm, as shown, and 16 1 while a page
+// or a part of one asked for is being drawn.
 int img_info(int s, int k)
 {
 	if(!validSlot(s))return 0;
@@ -1388,6 +2092,22 @@ int img_info(int s, int k)
 	{
 		std::lock_guard<std::mutex> lk(slots[s].m);
 		p=slots[s].pic;
+		std::shared_ptr<Doc> d=slots[s].doc;
+		if(d&&((k==8)||(k>=12)))
+		{
+			if(k==8)return slots[s].version;
+			if(k==16)
+			{
+				std::lock_guard<std::mutex> dl(d->m);
+				return (d->working||(slots[s].state==1))?1:0;
+			}
+			if(!p)return 0;
+			if(k==12)return p->pages;
+			if(k==13)return p->page;
+			if(k==14)return (int)std::lround(p->ptW*25.4/72.0);
+			if(k==15)return (int)std::lround(p->ptH*25.4/72.0);
+			return 0;
+		}
 		if(k>=4)
 		{
 			std::shared_ptr<Video> v=slots[s].vid;
@@ -1440,10 +2160,47 @@ void img_rotate(int s)
 	Slot& sl=slots[s];
 	std::lock_guard<std::mutex> lk(sl.m);
 	if(!sl.pic)return;
+	if(sl.doc&&(sl.pic->page>=0))
+	{
+		// a PDF: the pages turn from now on too
+		std::shared_ptr<Doc> d=sl.doc;
+		std::lock_guard<std::mutex> dl(d->m);
+		int rot=(sl.pic->rot+1)&3;
+		sl.pic=docTurn(*sl.pic,1);
+		sl.pic->rot=rot;
+		sl.tile.reset();
+		d->rot=rot;
+		d->shownRot=rot;
+		d->lastFW=0;
+		d->cv.notify_all();
+		sl.version++;
+		return;
+	}
 	auto p=std::make_shared<Picture>(*sl.pic);
 	orient(*p,6);
 	sl.pic=p;
 	sl.version++;
+}
+
+// Shows page (from 0) of the PDF in slot s, once it is drawn; the one shown before
+// stays meanwhile. Returns the page, as far as there are pages, or -1 for no PDF.
+int img_page(int s, int page)
+{
+	if(!validSlot(s))return -1;
+	Slot& sl=slots[s];
+	std::lock_guard<std::mutex> lk(sl.m);
+	std::shared_ptr<Doc> d=sl.doc;
+	if(!d)return -1;
+	std::lock_guard<std::mutex> dl(d->m);
+	if(d->pages>0)
+	{
+		if(page>=d->pages)page=d->pages-1;
+	}
+	if(page<0)page=0;
+	d->want=page;
+	if(page!=d->shownPage)d->working=true;
+	d->cv.notify_all();
+	return page;
 }
 
 // How the next video opened in slot s plays: frames no bigger than maxW*maxH, at its
@@ -1764,23 +2521,37 @@ int img_draw(int s, int f, double cx, double cy, double scale, double aspect, in
 	Slot& sl=slots[s];
 	std::shared_ptr<Picture> p;
 	int version;
+	int pw=cw;
+	int ph=ch*2;
+	if(!(aspect>0))aspect=1;
+	// a PDF page: drawn sharper where the view zooms in
+	std::shared_ptr<Picture> tile;
+	double kx=1,ky=1;
+	int tox=0,toy=0;
 	{
 		std::lock_guard<std::mutex> lk(sl.m);
 		p=sl.pic;
 		version=sl.version;
+		if(p&&sl.doc)
+		{
+			double x0=cx-pw*0.5*scale*aspect;
+			double y0=cy-ph*0.5*scale;
+			double x1=cx+pw*0.5*scale*aspect;
+			double y1=cy+ph*0.5*scale;
+			docAsk(sl,*p,x0,y0,x1,y1,std::min(scale,scale*aspect));
+			tile=docTile(sl,*p,x0,y0,x1,y1,kx,ky,tox,toy);
+		}
 	}
 	if(!p||p->frames.empty())return 0;
 	if((f<0)||(f>=(int)p->frames.size()))f=0;
-	int pw=cw;
-	int ph=ch*2;
 	bool same=(sl.cacheKeyI[0]==version)&&(sl.cacheKeyI[1]==f)&&(sl.cacheKeyI[2]==pw)&&
 		(sl.cacheKeyI[3]==ph)&&(sl.cacheKeyI[4]==bg)&&(sl.cacheKeyI[5]==filterMode)&&(sl.cacheKeyF[0]==cx)&&
 		(sl.cacheKeyF[1]==cy)&&(sl.cacheKeyF[2]==scale)&&(sl.cacheKeyF[3]==aspect)&&
 		(sl.cache.size()==(size_t)pw*ph);
 	if(!same)
 	{
-		if(!(aspect>0))aspect=1;
-		render(*p,f,cx,cy,scale*aspect,scale,pw,ph,(uint32_t)bg,sl.cache);
+		if(tile)render(*tile,0,cx*kx-tox,cy*ky-toy,scale*aspect*kx,scale*ky,pw,ph,(uint32_t)bg,sl.cache);
+		else render(*p,f,cx,cy,scale*aspect,scale,pw,ph,(uint32_t)bg,sl.cache);
 		sl.cacheKeyF[3]=aspect;
 		sl.cacheKeyI[0]=version;
 		sl.cacheKeyI[1]=f;
@@ -1829,10 +2600,21 @@ int img_pixels(int s, int f, double cx, double cy, double scale, int fullW, int 
 	Slot& sl=slots[s];
 	std::shared_ptr<Picture> p;
 	int version;
+	std::shared_ptr<Picture> tile;
+	double kx=1,ky=1;
+	int tox=0,toy=0;
 	{
 		std::lock_guard<std::mutex> lk(sl.m);
 		p=sl.pic;
 		version=sl.version;
+		if(p&&sl.doc)
+		{
+			// a PDF page: the whole view asks, this part may draw from the tile
+			double vx=cx-fullW*0.5*scale;
+			double vy=cy-fullH*0.5*scale;
+			docAsk(sl,*p,vx,vy,vx+fullW*scale,vy+fullH*scale,scale);
+			tile=docTile(sl,*p,vx+ox*scale,vy+oy*scale,vx+(ox+w)*scale,vy+(oy+h)*scale,kx,ky,tox,toy);
+		}
 	}
 	if(!p||p->frames.empty())return 0;
 	if((f<0)||(f>=(int)p->frames.size()))f=0;
@@ -1846,7 +2628,10 @@ int img_pixels(int s, int f, double cx, double cy, double scale, int fullW, int 
 		// the middle of the part asked for, in the source
 		double x0=cx-fullW*0.5*scale+ox*scale;
 		double y0=cy-fullH*0.5*scale+oy*scale;
-		render(*p,f,x0+w*0.5*scale,y0+h*0.5*scale,scale,scale,w,h,(uint32_t)bg,sl.pcache,ox,oy,3);
+		double mx=x0+w*0.5*scale;
+		double my=y0+h*0.5*scale;
+		if(tile)render(*tile,0,mx*kx-tox,my*ky-toy,scale*kx,scale*ky,w,h,(uint32_t)bg,sl.pcache,ox,oy,3);
+		else render(*p,f,mx,my,scale,scale,w,h,(uint32_t)bg,sl.pcache,ox,oy,3);
 		for(int k=0;k<13;k++)
 			sl.pcacheKey[k]=key[k];
 	}
@@ -1868,6 +2653,7 @@ extern "C" int img_format_wrapper(ScincVM* s, void*){ScincBoundCall(s,img_format
 extern "C" int img_info_wrapper(ScincVM* s, void*){ScincBoundCall(s,img_info);return 0;}
 extern "C" int img_delay_wrapper(ScincVM* s, void*){ScincBoundCall(s,img_delay);return 0;}
 extern "C" int img_rotate_wrapper(ScincVM* s, void*){ScincBoundCall(s,img_rotate);return 0;}
+extern "C" int img_page_wrapper(ScincVM* s, void*){ScincBoundCall(s,img_page);return 0;}
 extern "C" int img_video_opts_wrapper(ScincVM* s, void*){ScincBoundCall(s,img_video_opts);return 0;}
 extern "C" int img_video_ctl_wrapper(ScincVM* s, void*){ScincBoundCall(s,img_video_ctl);return 0;}
 extern "C" int img_draw_wrapper(ScincVM* s, void*){ScincBoundCall(s,img_draw);return 0;}

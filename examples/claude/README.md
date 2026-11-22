@@ -228,9 +228,14 @@ EXIF orientation), GIF and WebP (both animated), BMP, TGA, PSD, HDR and PNM, wit
 [stb_image](https://github.com/nothings/stb) (public domain, `stb_image.h` here)
 and libwebp when it is installed. Shrinking averages all the pixels a cell
 covers; clear parts show a checkerboard. In the window, `+` `-` or the wheel
-zoom, `0` fits, `1` shows pixels 1:1, arrows or dragging move, Space and
-Backspace go to the next and previous picture of the panel, Home and End to its
-first and last, and `r` turns it.
+zoom, `0` fits, `1` shows pixels 1:1, `w` fits the width of the window (and
+keeps doing so for the next pages and pictures, until another zoom), arrows or
+dragging move, Space and Backspace go to the next and previous picture of the
+panel, Home and End to its first and last, and `r` turns it. With the mouse
+over the bottom row of the window a bar shows there, as for videos: previous
+and next file, a PDF's previous page, page number and next page, zoom out, the
+zoom, zoom in, Fit, Width (the mode in use lit) and Turn; in a narrow window the
+least needed parts go first.
 The bottom line shows which of the panel's pictures it is, as `3/17`; they are
 known by their extensions (any case). Options > Edit and view > Scan every file
 also finds pictures and videos with other names by reading the start of each
@@ -265,6 +270,22 @@ the length and codec beside the playing, and hardware decoders are given the
 lowest rank, since NVIDIA's takes seconds to start. With neither program these
 files are ordinary binary files. `T2FC_VIDEO=ffmpeg`, `gstreamer` or `none` picks
 one.
+
+**PDFs.** A PDF opens in the picture window (and quick view) a page at a time,
+drawn by poppler: `img_dl` opens `libpoppler-glib.so.8` at run time, as it does
+librsvg (no headers needed), or, where that is missing, runs poppler-utils'
+`pdftoppm` for each drawing (`pdfinfo` gives the pages and their sizes). The page
+is drawn at 96 dots an inch, so 100% is its size on paper, as browsers show it.
+Zoomed in past that, the part in view (and a margin around it) is drawn again at
+the zoom on the slot's own thread, up to 16 times and 40 million pixels, and shown
+in place of the page when it is ready. The thread then draws the pages before
+and after, so turning to them is quick. PgDn and PgUp, `.` `,` `<` and `>` turn
+the pages, Ctrl+Home and Ctrl+End go to the first and last. The arrows turn them
+while the page fits the window; zoomed in, Down at the bottom of a page and Up at
+its top go on to the next and previous page. Space and Backspace still go to the
+next and previous file, and `r` turns the pages from then on. The bottom line shows the
+page, the page count and the paper size in mm. `T2FC_PDF=poppler`, `pdftoppm` or
+`none` picks one.
 
 **Archives.** Enter goes into a zip, tar (plain, gz, bz2, xz, zstd), 7z, rar, iso,
 deb and other archives as into a directory, and `..` leaves it; inside, view, quick

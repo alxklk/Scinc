@@ -950,6 +950,7 @@ int StrCmp(char* a, char* b);
 [[scinc::dynlink(IMG_DL,"img_info_wrapper")]]int img_info(int s, int k);
 [[scinc::dynlink(IMG_DL,"img_delay_wrapper")]]int img_delay(int s, int f);
 [[scinc::dynlink(IMG_DL,"img_rotate_wrapper")]]void img_rotate(int s);
+[[scinc::dynlink(IMG_DL,"img_page_wrapper")]]int img_page(int s, int page);
 [[scinc::dynlink(IMG_DL,"img_pixels_wrapper")]]int img_pixels(int s, int f, float cx, float cy, float scale, int fullW, int fullH, int ox, int oy, int w, int h, int bg, int* out);
 [[scinc::dynlink(IMG_DL,"img_video_opts_wrapper")]]void img_video_opts(int s, int maxW, int maxH, int fps, int loop);
 [[scinc::dynlink(IMG_DL,"img_video_ctl_wrapper")]]void img_video_ctl(int s, int op, int arg);
@@ -974,6 +975,9 @@ char pvPath[32768];          // PV_SLOTS paths of FC_PATH
 float pvAspect=1.;           // a view pixel's width over its height
 int pvGen[PV_SLOTS];         // counts the pictures opened and turned, for TvPixels
 int pvVid[PV_SLOTS];         // a video's frame count when it was last drawn
+int pvPage[PV_SLOTS];        // a PDF's page asked for (from 0)
+int pvFitW[PV_SLOTS];        // 1: the scale fits the width of the view, page after
+                             // page and picture after picture (pvScale follows it)
 
 // In a graphic window drawing in character cells the two halves of a cell are known
 // exactly, and seldom square (9x8 pixels in the 9x16 font): pictures keep their shape.
@@ -1001,6 +1005,8 @@ void PvInit()
 		pvNext[s]=0;
 		pvGen[s]=0;
 		pvVid[s]=0;
+		pvPage[s]=0;
+		pvFitW[s]=0;
 		pvPath[s*FC_PATH]=0;
 	}
 }
@@ -1062,6 +1068,7 @@ void PvOpen(int s, char* path)
 	pvScale[s]=0.;
 	pvFrame[s]=0;
 	pvNext[s]=0;
+	pvPage[s]=0;
 	pvGen[s]++;
 	tvDirty=1;
 	FcTickRate();
@@ -1084,6 +1091,7 @@ int PvBusy()
 		{
 			int st=img_state(s);
 			if(st==1)return 1;
+			if(img_info(s,16))return 1;    // a PDF page being drawn
 			if(st==2)
 			{
 				if(img_info(s,2)>1)return 1;
@@ -1130,6 +1138,7 @@ void PvClamp(int s, int pw, int ph)
 void PvSetScale(int s, float scale, int px, int py, int pw, int ph)
 {
 	if(img_state(s)!=2)return;
+	pvFitW[s]=0;
 	float fit=PvFit(s,pw,ph);
 	float cur=pvScale[s];
 	if(cur==0.)
@@ -1190,6 +1199,7 @@ float PvLevel(float m, int dir)
 // past the whole picture going out it fits the view again.
 void PvZoom(int s, int dir, int px, int py, int pw, int ph)
 {
+	pvFitW[s]=0;
 	float cur=pvScale[s];
 	if(cur==0.)cur=PvFit(s,pw,ph);
 	float own=PvOwn(s);
@@ -1221,8 +1231,17 @@ void PvPan(int s, int dx, int dy, int pw, int ph)
 }
 
 // The scale and middle point slot s shows at in a view of pw*ph pixels.
+// In the fit width mode: the scale for a view pw wide.
+void PvWidth(int s, int pw, int ph)
+{
+	if(!pvFitW[s]||(img_state(s)!=2)||(pw<1))return;
+	pvScale[s]=1.*img_info(s,0)/(pw*pvAspect);
+}
+
 void PvView(int s, int pw, int ph, float& scale, float& cx, float& cy)
 {
+	PvWidth(s,pw,ph);
+	PvClamp(s,pw,ph);          // a PDF's page may have come in another size
 	scale=pvScale[s];
 	cx=pvCX[s];
 	cy=pvCY[s];
@@ -1270,6 +1289,11 @@ void PvInfo(int s, char* out, int max)
 			h=img_info(s,1);
 		}
 		snprintf(out,max,"%s %ix%i, %s%s%s",&fmt[0],w,h,&at[0],&len[0],st);
+		return;
+	}
+	if(img_info(s,12))
+	{
+		snprintf(out,max,"%s page %i/%i, %ix%i mm",&fmt[0],img_info(s,13)+1,img_info(s,12),img_info(s,14),img_info(s,15));
 		return;
 	}
 	int n=img_info(s,2);
@@ -1342,6 +1366,13 @@ void PvTick()
 				{
 					// a video: a new frame, or a new time
 					int f=img_info(s,8)*2+img_info(s,7);
+					if(f!=pvVid[s])tvDirty=1;
+					pvVid[s]=f;
+				}
+				else if(img_info(s,12))
+				{
+					// a PDF: a page, or a part of one drawn sharper, came in
+					int f=img_info(s,8);
 					if(f!=pvVid[s])tvDirty=1;
 					pvVid[s]=f;
 				}
@@ -2676,6 +2707,7 @@ void FcEditorTitle(int win)
 #define CM_PICFRAMEF 678      // a frame on
 #define CM_PICFIRST 679       // the panel's first picture
 #define CM_PICLAST 680        // and its last
+#define CM_PICWIDTH 681       // fit the width of the window
 #define CM_VIEWEDIT 670
 
 int pvPanel[TV_MAXWIN];      // the panel a picture window came from
@@ -2708,6 +2740,24 @@ int pbT1=0;
 #define PB_NBTN 6            // to the start, 10 s back, a frame back, play, a frame on, 10 s on
 #define PB_KEYMS 3000        // a key shows the bar this long
 #define PB_HOVERMS 600       // and it stays this long after the pointer leaves it
+// The bar of a picture or PDF (shown while the pointer is over it): its parts, by
+// kind, pbN of them at cells pbXs.. pbXs+pbWs-1
+#define PP_PREVF 0           // the previous, next file
+#define PP_NEXTF 1
+#define PP_PREVP 2           // a PDF's previous page, the page, its next page
+#define PP_PAGE 3
+#define PP_NEXTP 4
+#define PP_OUT 5             // zoom out, the zoom, in
+#define PP_ZOOM 6
+#define PP_IN 7
+#define PP_FIT 8             // fit the window, its width
+#define PP_WIDTH 9
+#define PP_TURN 10
+#define PP_KINDS 11
+int pbN=0;
+int pbK[16];
+int pbXs[16];
+int pbWs[16];
 
 // The picture window showing this file, or -1.
 int PicFind(char* path)
@@ -2834,6 +2884,7 @@ void PicBarDraw(int win);
 void PicDraw(int win)
 {
 	TWin& t=tvWin[win];
+	PvWidth(win,(t.w-2)*TvCellPxW(),(t.h-2)*TvCellPxH());
 	PvDraw(win,t.x+1,t.y+1,t.w-2,t.h-2);
 	pvBarShown[win]=0;
 	if(PicBarVisible(win)&&(t.h>=4))PicBarDraw(win);
@@ -2876,7 +2927,8 @@ void PicDraw(int win)
 	// a video comes scaled down: the size against its own
 	if(img_info(win,4)&&(img_info(win,9)>0))px=px*img_info(win,0)/img_info(win,9);
 	int pct=(int)(px+0.5);
-	if(pvScale[win]==0.)snprintf(&s[0],160," %s  %i%% fit ",&info[0],pct);
+	if(pvFitW[win])snprintf(&s[0],160," %s  %i%% width ",&info[0],pct);
+	else if(pvScale[win]==0.)snprintf(&s[0],160," %s  %i%% fit ",&info[0],pct);
 	else snprintf(&s[0],160," %s  %i%% ",&info[0],pct);
 	TvClip(t.x,t.y,right,t.y+t.h);
 	TvText(t.x+2,t.y+t.h-1,&s[0],A_WIN_FRAME);
@@ -2938,9 +2990,10 @@ int PicBarHover(int win)
 
 int PicBarVisible(int win)
 {
-	if(!PicIsVideo(win))return 0;
-	if(pvSeekWin==win)return 1;
-	return term_ms()<pvBarUntil[win];
+	if(PicIsVideo(win)&&(pvSeekWin==win))return 1;
+	if(term_ms()<pvBarUntil[win])return 1;
+	// the pointer over it keeps it, however seldom the tick comes (a still picture's)
+	return PicBarHover(win);
 }
 
 // The time in ms at slider cell x.
@@ -2954,8 +3007,182 @@ int PicBarTime(int win, int x)
 	return (int)(1.*(x-pbS0)*dur/(n-1));
 }
 
+// The zoom as the bottom line shows it, in %.
+int PicPct(int win)
+{
+	TWin& t=tvWin[win];
+	float scale=pvScale[win];
+	if(scale==0.)scale=PvFit(win,(t.w-2)*TvCellPxW(),(t.h-2)*TvCellPxH());
+	if(!(scale>0.))return 100;
+	float px=100./scale;
+	if(img_info(win,4)&&(img_info(win,9)>0))px=px*img_info(win,0)/img_info(win,9);
+	return (int)(px+0.5);
+}
+
+// The text of part k of the picture bar; < and > stand for the arrows.
+void PicPartText(int win, int k, char* out, int max)
+{
+	out[0]=0;
+	if(k==PP_PREVF)StrCpy(out," < Prev ",max);
+	else if(k==PP_NEXTF)StrCpy(out," Next > ",max);
+	else if(k==PP_PREVP)StrCpy(out," < ",max);
+	else if(k==PP_PAGE)snprintf(out,max,"Page %i/%i",img_info(win,13)+1,img_info(win,12));
+	else if(k==PP_NEXTP)StrCpy(out," > ",max);
+	else if(k==PP_OUT)StrCpy(out," - ",max);
+	else if(k==PP_ZOOM)snprintf(out,max,"%i%%",PicPct(win));
+	else if(k==PP_IN)StrCpy(out," + ",max);
+	else if(k==PP_FIT)StrCpy(out," Fit ",max);
+	else if(k==PP_WIDTH)StrCpy(out," Width ",max);
+	else if(k==PP_TURN)StrCpy(out," Turn ",max);
+}
+
+// Lays out window win's picture bar (pb*): the file and page parts on the left, the
+// zoom on the right; what does not fit goes, the least needed first.
+void PicPartsLayout(int win)
+{
+	PicBarLayout(win);
+	int on[PP_KINDS];
+	int w[PP_KINDS];
+	char txt[40];
+	int pdf=(img_state(win)==2)&&(img_info(win,12)>0);
+	int zoom=img_state(win)==2;
+	for(int k=0;k<PP_KINDS;k++)
+	{
+		on[k]=1;
+		if((k>=PP_PREVP)&&(k<=PP_NEXTP)&&!pdf)on[k]=0;
+		if((k>=PP_OUT)&&!zoom)on[k]=0;
+		PicPartText(win,k,&txt[0],40);
+		w[k]=StrLen(&txt[0]);
+	}
+	int drop[PP_KINDS];
+	drop[0]=PP_TURN;
+	drop[1]=PP_ZOOM;
+	drop[2]=PP_WIDTH;
+	drop[3]=PP_FIT;
+	drop[4]=PP_PAGE;
+	drop[5]=PP_OUT;
+	drop[6]=PP_IN;
+	drop[7]=PP_PREVP;
+	drop[8]=PP_NEXTP;
+	drop[9]=PP_PREVF;
+	drop[10]=PP_NEXTF;
+	int room=pbX1-pbX0-2;
+	for(int d=0;d<=PP_KINDS;d++)
+	{
+		// the parts, a cell apart, and the groups two
+		int need=0;
+		for(int k=0;k<PP_KINDS;k++)
+			if(on[k])need=need+w[k]+1;
+		need=need+3;
+		if(need<=room)break;
+		if(d<PP_KINDS)on[drop[d]]=0;
+	}
+	pbN=0;
+	int x=pbX0+1;
+	for(int k=0;k<PP_OUT;k++)
+		if(on[k])
+		{
+			if(k==PP_PREVP)x=x+2;
+			pbK[pbN]=k;
+			pbXs[pbN]=x;
+			pbWs[pbN]=w[k];
+			pbN++;
+			x=x+w[k]+1;
+		}
+	x=pbX1-1;
+	for(int k=PP_KINDS-1;k>=PP_OUT;k--)
+		if(on[k])
+		{
+			if(k==PP_IN)x=x-1;
+			x=x-w[k];
+			pbK[pbN]=k;
+			pbXs[pbN]=x;
+			pbWs[pbN]=w[k];
+			pbN++;
+			x=x-1;
+		}
+}
+
+// The part of the picture bar at screen cell x that is a button, or -1.
+int PicPartAt(int x)
+{
+	for(int i=0;i<pbN;i++)
+		if((x>=pbXs[i])&&(x<pbXs[i]+pbWs[i]))
+		{
+			if((pbK[i]==PP_PAGE)||(pbK[i]==PP_ZOOM))return -1;
+			return pbK[i];
+		}
+	return -1;
+}
+
+// The button under the pointer in window win's bar (a video's or a picture's), or -1.
+int PicBarHot(int win)
+{
+	if(!PicBarHover(win))return -1;
+	if(PicIsVideo(win))return PicBarButton(evX);
+	PicPartsLayout(win);
+	return PicPartAt(evX);
+}
+
+void PicPartsDraw(int win)
+{
+	int hot=PicBarHot(win);
+	pvBarShown[win]=hot+2;
+	PicPartsLayout(win);
+	TvFill(pbX0,pbY,pbX1-pbX0,1,' ',A_STATUS);
+	char txt[40];
+	for(int i=0;i<pbN;i++)
+	{
+		int k=pbK[i];
+		int at=A_STATUS;
+		if(k==hot)at=A_STATUS_SEL;
+		else if((k==PP_FIT)&&(pvScale[win]==0.)&&!pvFitW[win])at=A_STATUS_HOT;
+		else if((k==PP_WIDTH)&&pvFitW[win])at=A_STATUS_HOT;
+		PicPartText(win,k,&txt[0],40);
+		for(int c=0;c<pbWs[i];c++)
+		{
+			int ch=txt[c];
+			if(ch=='<')ch=G_LEFT;
+			else if(ch=='>')ch=G_RIGHT;
+			TvPut(pbXs[i]+c,pbY,ch,at);
+		}
+	}
+}
+
+void PicStep(int win, int dir);
+void PicPage(int win, int n, int top);
+void PicFitWidth(int win);
+void PicCommand(int win, int cmd);
+
+// A click on button k of window win's picture bar.
+void PicPartClick(int win, int k)
+{
+	TWin& t=tvWin[win];
+	int pw=(t.w-2)*TvCellPxW();
+	int ph=(t.h-2)*TvCellPxH();
+	if(k==PP_PREVF)PicStep(win,-1);
+	else if(k==PP_NEXTF)PicStep(win,1);
+	else if(k==PP_PREVP)PicPage(win,pvPage[win]-1,1);
+	else if(k==PP_NEXTP)PicPage(win,pvPage[win]+1,1);
+	else if(k==PP_OUT)PvZoom(win,-1,pw/2,ph/2,pw,ph);
+	else if(k==PP_IN)PvZoom(win,1,pw/2,ph/2,pw,ph);
+	else if(k==PP_FIT)
+	{
+		pvScale[win]=0.;
+		pvFitW[win]=0;
+	}
+	else if(k==PP_WIDTH)PicFitWidth(win);
+	else if(k==PP_TURN)PicCommand(win,CM_PICTURN);
+	tvDirty=1;
+}
+
 void PicBarDraw(int win)
 {
+	if(!PicIsVideo(win))
+	{
+		PicPartsDraw(win);
+		return;
+	}
 	int hot=-1;
 	if(PicBarHover(win))hot=PicBarButton(evX);
 	pvBarShown[win]=hot+2;
@@ -3037,8 +3264,8 @@ void PicBarKey(int win)
 	tvDirty=1;
 }
 
-// Keeps the bars of the video windows as the pointer and the time want them, and has
-// the terminal tell where the pointer is while a video window is open.
+// Keeps the bars of the picture windows as the pointer and the time want them, and
+// has the terminal tell where the pointer is while a picture window is open.
 void PicBarTick()
 {
 	int now=term_ms();
@@ -3047,16 +3274,12 @@ void PicBarTick()
 	for(int w=0;w<TV_MAXWIN;w++)
 		if(tvWin[w].used&&(tvWin[w].type==W_PIC))
 		{
-			if(!PicIsVideo(w))
-			{
-				if(pvBarShown[w])tvDirty=1;
-				continue;
-			}
+			// a video's bar, or a picture's (which shows only for the pointer)
 			any=1;
 			int hot=-1;
 			if(PicBarHover(w))
 			{
-				hot=PicBarButton(evX);
+				hot=PicBarHot(w);
 				if(pvBarUntil[w]<now+PB_HOVERMS)pvBarUntil[w]=now+PB_HOVERMS;
 			}
 			int want=0;
@@ -3112,6 +3335,38 @@ void PicStep(int win, int dir)
 	PicGo(win,dir,-1);
 }
 
+// Fits the width of window win from now on, for the pictures and pages after too;
+// a PDF's page from its top, a picture from where the view's middle is.
+void PicFitWidth(int win)
+{
+	if(img_state(win)!=2)return;
+	TWin& t=tvWin[win];
+	int pw=(t.w-2)*TvCellPxW();
+	int ph=(t.h-2)*TvCellPxH();
+	float scale=0.;
+	float cx=0.;
+	float cy=0.;
+	PvView(win,pw,ph,scale,cx,cy);
+	pvFitW[win]=1;
+	pvCX[win]=img_info(win,0)/2.;
+	pvCY[win]=cy;
+	if(img_info(win,12))pvCY[win]=0.;
+	PvView(win,pw,ph,scale,cx,cy);
+	tvDirty=1;
+}
+
+// Turns window win's PDF to page n (from 0), showing the top of it (top 1) or its
+// bottom when zoomed in; nothing past the first and last page.
+void PicPage(int win, int n, int top)
+{
+	if((n<0)||(n>=img_info(win,12)))return;
+	pvPage[win]=img_page(win,n);
+	// PvView keeps it within the page once that is there
+	if(top)pvCY[win]=0.;
+	else pvCY[win]=1000000.;
+	tvDirty=1;
+}
+
 int PicKey(int win, int key)
 {
 	TWin& t=tvWin[win];
@@ -3133,6 +3388,29 @@ int PicKey(int win, int key)
 		tvDirty=1;
 		return 1;
 	}
+	if(img_info(win,12))
+	{
+		// a PDF: the arrows turn the pages of one that fits the window, and Down at
+		// the bottom of a zoomed page, Up at its top go on to the next, previous one
+		int fits=(pvScale[win]==0.)||(pvScale[win]>=PvFit(win,pw,ph)*0.999);
+		float y0=pvCY[win];
+		if(fits&&((key==K_LEFT)||(key==K_UP)))PicPage(win,pvPage[win]-1,0);
+		else if(fits&&((key==K_RIGHT)||(key==K_DOWN)))PicPage(win,pvPage[win]+1,1);
+		else if(key==K_DOWN)
+		{
+			PvPan(win,0,step,pw,ph);
+			if(pvCY[win]==y0)PicPage(win,pvPage[win]+1,1);
+		}
+		else if(key==K_UP)
+		{
+			PvPan(win,0,-step,pw,ph);
+			if(pvCY[win]==y0)PicPage(win,pvPage[win]-1,0);
+		}
+		else if(key==K_LEFT)PvPan(win,-step,0,pw,ph);
+		else if(key==K_RIGHT)PvPan(win,step,0,pw,ph);
+		else return 0;
+		return 1;
+	}
 	if(key==K_LEFT)PvPan(win,-step,0,pw,ph);
 	else if(key==K_RIGHT)PvPan(win,step,0,pw,ph);
 	else if(key==K_UP)PvPan(win,0,-step,pw,ph);
@@ -3149,13 +3427,34 @@ void PicCommand(int win, int cmd)
 	// Space pauses and plays a video; for a picture it is the next one (as PgDn
 	// is for both)
 	if((cmd==CM_PICNEXT)&&(evType==EV_KEY)&&(evKey==' ')&&PicIsVideo(win))cmd=CM_PICPLAY;
+	if((img_state(win)==2)&&img_info(win,12))
+	{
+		// a PDF: PgDn and PgUp (not Space and Backspace), the frame and 10 s keys turn
+		// its pages, Ctrl+Home and Ctrl+End go to the first and last
+		int n=pvPage[win];
+		int pg=-1;
+		if((cmd==CM_PICNEXT)&&(evType==EV_KEY)&&(evKey==K_PGDN))pg=n+1;
+		else if((cmd==CM_PICPREV)&&(evType==EV_KEY)&&(evKey==K_PGUP))pg=n-1;
+		else if((cmd==CM_PICFRAMEF)||(cmd==CM_PICFWD))pg=n+1;
+		else if((cmd==CM_PICFRAMEB)||(cmd==CM_PICBACK))pg=n-1;
+		else if(cmd==CM_PICSTART)pg=0;
+		else if(cmd==CM_PICEND)pg=img_info(win,12)-1;
+		if(pg>=0)
+		{
+			PicPage(win,pg,1);
+			return;
+		}
+		if(cmd==CM_PICPLAY)return;
+	}
 	if(cmd==CM_PICIN)PvZoom(win,1,pw/2,ph/2,pw,ph);
 	else if(cmd==CM_PICOUT)PvZoom(win,-1,pw/2,ph/2,pw,ph);
 	else if(cmd==CM_PICFIT)
 	{
 		pvScale[win]=0.;
+		pvFitW[win]=0;
 		tvDirty=1;
 	}
+	else if(cmd==CM_PICWIDTH)PicFitWidth(win);
 	else if(cmd==CM_PIC1X)PvSetScale(win,PvOwn(win),pw/2,ph/2,pw,ph);
 	else if(cmd==CM_PIC2X)PvSetScale(win,PvOwn(win)/2.,pw/2,ph/2,pw,ph);
 	else if((cmd==CM_PICPLAY)||(cmd==CM_PICFWD)||(cmd==CM_PICBACK)||(cmd==CM_PICSTART)||(cmd==CM_PICEND)||(cmd==CM_PICFRAMEB)||(cmd==CM_PICFRAMEF))
@@ -3197,15 +3496,25 @@ int PicMouse(int win, int ev, int x, int y)
 		else PvZoom(win,-1,px,py,pw,ph);
 		return 1;
 	}
-	if((ev==EV_MDOWN)&&PicBarVisible(win)&&(t.h>=4))
+	// a picture's bar shows for the pointer over it: a click there is on the bar even
+	// before the tick has shown it
+	if((ev==EV_MDOWN)&&(PicBarVisible(win)||(!PicIsVideo(win)&&PicBarHover(win)))&&(t.h>=4))
 	{
 		PicBarLayout(win);
 		int ax=t.x+x;
 		if((t.y+y==pbY)&&(ax>=pbX0)&&(ax<pbX1))
 		{
-			// the bar: a button, or the slider, which goes on following the pointer
 			pvClickWin=-1;
 			pvBarUntil[win]=term_ms()+PB_HOVERMS;
+			if(!PicIsVideo(win))
+			{
+				// a picture's bar: files, pages, zoom
+				PicPartsLayout(win);
+				int k=PicPartAt(ax);
+				if(k>=0)PicPartClick(win,k);
+				return 1;
+			}
+			// the bar: a button, or the slider, which goes on following the pointer
 			int b=PicBarButton(ax);
 			if(b==0)img_video_ctl(win,2,0);
 			else if(b==1)img_video_ctl(win,3,-10000);
@@ -3243,6 +3552,7 @@ int PicMouse(int win, int ev, int x, int y)
 			else
 			{
 				pvScale[win]=0.;
+				pvFitW[win]=0;
 				tvDirty=1;
 			}
 			return 1;
@@ -6945,6 +7255,11 @@ void OpenHelp()
 		"Picture windows\n"
 		"  + -, mouse wheel     zoom in, out\n"
 		"  0 or f, 1, 2         fit the window, pixels 1:1, 2:1\n"
+		"  w                    fit the width of the window, for the\n"
+		"                       next pictures and pages too\n"
+		"  With the mouse over the bottom row a bar shows: previous\n"
+		"  and next file, a PDF's pages, zoom out and in, fit, width,\n"
+		"  turn (for a video: its buttons and slider).\n"
 		"  1:1 and more hold for a picture smaller than the window,\n"
 		"  which then sits in the middle; zoom goes 8x to 1:1, 1/2,\n"
 		"  1/3, 1/4, 1/5, 1/8, ... The bottom line shows which of the\n"
@@ -6981,6 +7296,15 @@ void OpenHelp()
 		"  Quick view plays them smaller, again and again.\n"
 		"  Options > Edit and view caps the frames a second (off: the\n"
 		"  video's own rate) for both; over ssh lower is smoother.\n"
+		"  PDFs show a page at a time, drawn by poppler (its glib\n"
+		"  library, or else pdftoppm) when installed; zoomed in, the\n"
+		"  part shown is drawn again, sharp. 100% is the paper size.\n"
+		"  PgDn, PgUp, . ,      the next, previous page\n"
+		"  arrows               the same while the page fits; zoomed\n"
+		"                       in, Down and Up go on to the next and\n"
+		"                       previous page at its bottom and top\n"
+		"  Ctrl+Home, Ctrl+End  the first, last page\n"
+		"  Space, Backspace     still the next, previous file\n"
 		"\n"
 		"View and edit windows\n"
 		"  F3, Esc              close a view window\n"
@@ -7500,7 +7824,7 @@ void TvAppCommand(int cmd)
 	// a command ends a quick search
 	if(fcQS>=0)FcQSEnd();
 	int top=TvTop();
-	if(((cmd>=CM_PIC0)&&(cmd<=CM_PIC1))||(cmd==CM_PICBACK)||(cmd==CM_PICSTART)||(cmd==CM_PICEND)||(cmd==CM_PICFRAMEB)||(cmd==CM_PICFRAMEF)||(cmd==CM_PICFIRST)||(cmd==CM_PICLAST))
+	if(((cmd>=CM_PIC0)&&(cmd<=CM_PIC1))||(cmd==CM_PICBACK)||(cmd==CM_PICSTART)||(cmd==CM_PICEND)||(cmd==CM_PICFRAMEB)||(cmd==CM_PICFRAMEF)||(cmd==CM_PICFIRST)||(cmd==CM_PICLAST)||(cmd==CM_PICWIDTH))
 	{
 		if(top>=0)
 			if(tvWin[top].type==W_PIC)PicCommand(top,cmd);
@@ -7713,6 +8037,7 @@ void FcKeys()
 	TvKeyCmd(W_PIC,CM_PICBACK,"Video: 10 s back",',',0,0);
 	TvKeyCmd(W_PIC,CM_PICFRAMEB,"Video: a frame back",'<',0,0);
 	TvKeyCmd(W_PIC,CM_PICFRAMEF,"Video: a frame on",'>',0,0);
+	TvKeyCmd(W_PIC,CM_PICWIDTH,"Fit the width",'w',0,0);
 	TvKeyCmd(W_PIC,CM_PICFIRST,"First picture",K_HOME,0,0);
 	TvKeyCmd(W_PIC,CM_PICLAST,"Last picture",K_END,0,0);
 	TvKeyCmd(W_PIC,CM_PICSTART,"Video: to the start",K_HOME+TV_KCTRL,0,0);
