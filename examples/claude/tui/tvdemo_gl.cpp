@@ -7,6 +7,7 @@
 //   ./build_so.sh                        once, builds the file and clock library
 //   (cd ../opengl && ./build_so.sh)      once, builds the OpenGL wrapper
 //   Scinc tvdemo_gl.cpp [file]           from this folder
+//   Scinc -js tvdemo_gl.cpp   writes tvdemo_gl.cpp.html, to run in a browser
 #define TV_GFX
 #define TV_GL
 #define TV_GL_SCALE 3

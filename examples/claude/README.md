@@ -32,6 +32,36 @@ three sections.
 | `lissajous.cpp` | Animated 3:2 Lissajous curve; runs until the window is closed |
 | `raytrace.cpp` | Ray-traced metal still life: silver sphere, bronze cube (balanced on one vertex, space diagonal vertical) and gold torus on a checkerboard plane (reflectance 0.3), off-axis camera; resolution from the command line (`Scinc raytrace.cpp [w h]`, default 640×480); renders one frame with 2×2 AA, shows it, and saves `raytrace.png` |
 
+## JVG_Test_Suite/ — SVG in the browser page (`Scinc -js`)
+
+Four tests, each in its own folder with its SVGs, to compare the VM with the
+page (`Scinc -js`), where SVGs are embedded as JVG; see its `README.md`.
+
+| Folder | What it shows |
+|--------|---------------|
+| `drawings/` | Each SVG of `graphic/SVG`, still and animated at a fixed time |
+| `anim_sheet/` | `svganim`'s feature sheet (no PNG saved) |
+| `star_sheet/` | Triplity's sprite sheet (no PNG saved) |
+| `bear_board/` | `games/bear_bees` with the board already filled |
+
+## tests/ — test programs, each with a readme of the same name
+
+Tests to compare the VM with the browser page (`Scinc -js`); `<test>.md`
+says what each shows.
+
+| File | What it shows |
+|------|---------------|
+| `soft_stroke.cpp` | Soft strokes `width(w, h)` in a table of w by h, with how many canvas strokes the page uses for each |
+| `soft_fill.cpp` | Soft-edged fills, `width(w, h)` then `fill2`, in the same table, beside `fill1` (which ignores `width`) |
+| `circles.cpp` | `Circle(x, y, r, w, a, col)`, the soft ring, in a table of r by (w, a), translucent overlaps and ophiura-like dots |
+| `dynlink_js.cpp` | `[[scinc::dynlink]]` functions in the JS backend, from `dynlink_js.js`: every argument and result kind, structs, a library's own state and `init()`, a call that suspends the page (JS only) |
+| `files_js.cpp` | stdio files (`fopen`, `fgets`, `fread`, `fwrite`, `fprintf`, `fseek`, ...) with the VM, under Node and in a page, where read-only files are embedded and written ones are kept in the browser between visits |
+| `scgl_js.cpp` | The OpenGL functions of `opengl/scgl.h` as numbers: flat shading, lights, fog, textures, display lists, wide lines, vertex arrays and a GLSL 1.20 shader, each drawn into a float framebuffer and read back; the VM (`scgl_dl.so`) and the page (`scgl_dl.js`, WebGL 2) print the same lines |
+| `term_dl_js.cpp` | The functions of `tui/term.h` that need no terminal (clock, saving, loading and listing files, environment) with the VM (`term_dl.so`), under Node and in a page (`term_dl.js`), where files are kept in the browser as `fopen`'s are |
+| `argv_js.cpp` | `main`'s `argc` and `argv` with the VM, under Node (`node argv_js.cpp.js a b`) and in a page (`argv_js.cpp.html?a&b`) |
+| `multicursor.cpp` | More cursors in `tui/tvedit.h` without a terminal: adding them (Ctrl+Alt+Down, Ctrl+click, Ctrl+D, Cursors on lines, typing on a block), typing, Backspace, Delete, Enter, Tab, Shift+Tab, cursor keys and paste at each, joining cursors that meet, one undo for an edit at all of them, and overwrite mode (Ins); the VM, Node and the page print the same |
+| `term_emu_js.cpp` | The terminal emulator of `tui/term_dl.js` against a real terminal: escape sequences move the cursor (moves, tabs, wrapping, scrolling regions, UTF-8, SGR) and the terminal is asked where it is (CSI 6n) and what it is (DA1); the VM in xterm and the page print the same lines |
+
 ## sectorly/ — a small vector editor (intrinsic `graphics.h` + `../../ws.h`)
 
 Pictures are built on a 64×64 grid from two primitives, each a directed stroke
@@ -54,6 +84,25 @@ follows the `[[scinc::dynlink]]` + `ScincBoundCall` pattern of
 one `WRAP(...)` list in `scgl.h` is both the Scinc-side declarations and,
 compiled from `scgl_dl.cpp`, the exported native wrappers. Build the library
 once with `./build_so.sh` (needs `libsdl2-dev libgl-dev`).
+
+In a page (`Scinc -js prog.cpp`, then open `prog.cpp.html`) the same
+functions come from `scgl_dl.js`, which `Scinc -js` embeds in place of the
+`.so`. It does OpenGL 1.x on WebGL 2:
+- One shader does the fixed-function work: lighting, colour material, fog
+  and texture modes. Matrices, immediate mode, display lists and wide lines
+  are handled in JS.
+- GLSL 1.20 shaders are translated to GLSL ES 3.00, and the shader files of
+  `glwLoadProgram` are embedded in the page.
+- The window is a canvas on the page. Full screen resizes it, as a window
+  would be resized.
+- `glwSaveBMP` downloads the picture.
+
+Every program below runs in the page. The ones with a fixed start (gears,
+gears_glsl, tubes, boing, func_graph_3d, lavalamp, ocean, raytrace_gl and
+the ophiura ones) look the same as with the VM side by side, apart from the
+moment of the animation. flurry, ifs, viscous_fingers and
+differential_growth start from random settings. `claude/tests/scgl_js.cpp`
+compares the two as numbers.
 
 | File | What it does |
 |------|--------------|
@@ -160,9 +209,26 @@ as for t2fc).
 | File | What it does |
 |------|--------------|
 | `tv.h` | The framework: screen buffer that sends only changed cells, key and xterm mouse decoding, windows (move, resize by corners and edges, snap to half the screen on a side edge or zoom on the top one, zoom, cascade, tile; dialogs optionally resizable), menus, and button, check box, radio button, input line and list box controls |
-| `tvedit.h` | The text editor: C/C++ syntax colours, selection by keyboard and mouse (Shift with the cursor keys, by words with Ctrl too; Alt+Shift selects a block of columns, which is cut, copied, deleted and pasted as a block, padding short lines with spaces; in t2fc F3 and Shift+F3 start selecting with the plain cursor keys, for terminals that keep Shift+Up and the like for themselves), the selected text, when within one line, lit wherever else it occurs on screen, undo and redo, clipboard, find and replace, go to line, auto-indent, UTF-8. It keeps line ends and permissions, saves through a temporary file, warns about unsaved changes and about files changed on disk, and opens as read-only any file it could not save unchanged |
+| `tvedit.h` | The text editor: C/C++ syntax colours, selection by keyboard and mouse (Shift with the cursor keys, by words with Ctrl too; Alt+Shift selects a block of columns, which is cut, copied, deleted and pasted as a block, padding short lines with spaces; in t2fc F3 and Shift+F3 start selecting with the plain cursor keys, for terminals that keep Shift+Up and the like for themselves), the selected text, when within one line, lit wherever else it occurs on screen, more cursors (Ctrl+click, or Alt+click where the terminal keeps Ctrl+click as xterm does; Ctrl+Alt+Up and Down; Ctrl+D for the word and then its next occurrence; Edit > Cursors on lines; typing on a block types on each of its lines), at which the cursor keys, typing, Enter, Tab and copy, cut and paste all act, and which blink, overwrite mode (Ins; the editor draws all its cursors itself, as underlines when inserting and blocks when overwriting, except where the screen cannot underline: the Linux console, or `TV_UNDERLINE=0`, where the frame shows I or O), undo and redo, clipboard, find and replace, go to line, auto-indent, UTF-8. It keeps line ends and permissions, saves through a temporary file, warns about unsaved changes and about files changed on disk, and opens as read-only any file it could not save unchanged |
 | `tvdemo.cpp` | File browser and editor windows, calculator, calendar, ASCII table, sliding puzzle and a dialog using every control |
 | `term.h`, `term_dl.cpp` | The native terminal library. It restores the terminal on exit, on a crash and on most signals |
+| `term_dl.js` | The same library for `Scinc -js`: under Node the real terminal and files, file jobs, running programs and the desktop's clipboard as `term_dl.so`; in a page a terminal emulator on a canvas, files kept in the browser and the browser's clipboard |
+
+**In a browser.** Every build runs in a page: `Scinc -js tvdemo.cpp` (or
+`tvdemo_raster`, `tvdemo_gfx`, `tvdemo_small`, `tvdemo_gl`, `tvdemo_gl_small`)
+writes `tvdemo.cpp.html`. For the terminal build, `term_dl.js` puts a
+terminal emulator on the page: a grid of cells on a canvas that takes the
+space it has, with keys, the mouse and paste sent as an xterm sends them. The
+zoom buttons change its font, so the grid gets fewer or more cells, and full
+screen gives it the whole screen (see `tests/term_emu_js.md`). Files the
+editor saves, and the settings, are kept in the browser, and the file dialog
+shows them under `/home/<program>` (see `tests/term_dl_js.md`). Ctrl+V reads
+the browser's clipboard if the browser allows it, and otherwise pastes what
+was copied in the page; in the terminal build Ctrl+Shift+V pastes too.
+
+**With Node.** `node tvdemo.cpp.js` runs the terminal build in the terminal
+itself: `term_dl.js` does there what `term_dl.so` does (raw mode through
+`stty`, real files, the desktop's clipboard).
 
 `xfce4-terminal` and others may catch F1, F10 or Alt keys for their own menus. The
 mouse and Ctrl+Q always work.
@@ -177,6 +243,15 @@ versions), then from this folder run `Scinc t2fc.cpp [left [right]]` in a
 terminal. `t2fc_gfx.cpp`, `t2fc_raster.cpp`, `t2fc_small.cpp`, `t2fc_gl.cpp` and
 `t2fc_gl_small.cpp` show the same thing in a graphic or OpenGL window, as tvdemo's
 files of those names do. F1 shows every key.
+
+**With Node.** `Scinc -js t2fc.cpp` writes `t2fc.cpp.js`; `node t2fc.cpp.js
+[left [right]]` runs t2fc in a terminal with no native library: `../tui/term_dl.js`
+does the terminal, the files, copying, moving, deleting and the trash, running
+programs, the clipboard and the quick view's directory counts as `term_dl.so`
+does, and looks the same as the VM's t2fc. `arc_dl.js` and `img_dl.js` are
+stand-ins: archives are plain files and pictures are not shown (F3 shows them in
+the hex viewer). The page `t2fc.cpp.html` runs too, on the files kept in the
+browser, but has no file jobs or programs to run.
 
 | Keys | What they do |
 |------|--------------|

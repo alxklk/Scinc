@@ -408,12 +408,14 @@ char* glFS=
 	"  vec2 g=floor((p-c*cellPx)/scale);\n"
 	"  vec4 f=texture2D(cells,vec2(2.0*c.x+0.5,c.y+0.5)/cellTex);\n"
 	"  vec4 b=texture2D(cells,vec2(2.0*c.x+1.5,c.y+0.5)/cellTex);\n"
-	"  float slot=floor(f.a*255.0+0.5)+256.0*floor(b.a*255.0+0.5);\n"
+	"  float hi=floor(b.a*255.0+0.5);\n"
+	"  float under=step(127.5,hi);\n"
+	"  float slot=floor(f.a*255.0+0.5)+256.0*(hi-128.0*under);\n"
 	"  if(slot>510.5){ gl_FragColor=vec4(texture2D(pix,(p+0.5)/pixSize).rgb,1.0); return; }\n"
 	"  float sy=floor(slot/32.0);\n"
 	"  vec2 s=vec2(slot-sy*32.0,sy);\n"
 	"  float a=texture2D(atlas,(s*glyph+g+0.5)/atlasSize).r;\n"
-	"  if(cursor.z>0.5 && c==cursor.xy && g.y>=glyph.y-3.0 && g.y<glyph.y-1.0) a=1.0;\n"
+	"  if((cursor.z>0.5 && c==cursor.xy || under>0.5) && g.y>=glyph.y-3.0 && g.y<glyph.y-1.0) a=1.0;\n"
 	"  gl_FragColor=vec4(mix(b.rgb,f.rgb,a),1.0);\n"
 	"}\n";
 
@@ -591,7 +593,7 @@ void GlDraw()
 	glUniform2f(glUAtlasSize,glAtlasW,glAtlasH);
 	glUniform2f(glUGlyph,GL_W,GL_H);
 	float shown=0.0;
-	if(tvCurX>=0)shown=1.0;
+	if((tvCurX>=0)&&!tvCurBig&&!tvCurHide)shown=1.0;   // a block is drawn as its cell (TvFlush)
 	glUniform3f(glUCursor,tvCurX,tvCurY,shown);
 	glBegin(GL_QUADS);
 	glVertex2f(-1,-1);
@@ -633,7 +635,10 @@ void GfxFlush()
 				else slot=GlSlot(ch);
 				int t=2*i;
 				glCells[t]=(TvAtFg(at)&0xFFFFFF)|((slot&255)<<24);
-				glCells[t+1]=(TvAtBg(at)&0xFFFFFF)|((slot>>8)<<24);
+				// the top byte of the second texel: the slot's high bits, and 128 to underline
+				int hi=slot>>8;
+				if(at&TV_UNDER)hi=hi+128;
+				glCells[t+1]=(TvAtBg(at)&0xFFFFFF)|(hi<<24);
 				if(y<y0)y0=y;
 				y1=y;
 			}
@@ -833,6 +838,10 @@ void GlEvent()
 		GlMouseAt(glEv[1],glEv[2]);
 		evBtn=glEv[3];
 		glBtn=evBtn;
+		evMod=0;
+		if(glEv[4]&1)evMod=evMod|MOD_SHIFT;
+		if(glEv[4]&2)evMod=evMod|MOD_CTRL;
+		if(glEv[4]&4)evMod=evMod|MOD_ALT;
 		evType=EV_MDOWN;
 		return;
 	}

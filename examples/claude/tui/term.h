@@ -1,6 +1,9 @@
 // Terminal services from term_dl.so. Build it first with ./build_so.sh
 // A program run from another folder defines TERM_DL as the path to it, as in
 //   #define TERM_DL "../../claude/tui/term_dl"
+// 'Scinc -js' embeds term_dl.js instead: under Node the same services on the real
+// terminal and files, in a page a terminal emulator on a canvas and files kept in
+// the browser.
 #ifndef TERM_H
 #define TERM_H
 

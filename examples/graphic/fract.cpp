@@ -543,6 +543,45 @@ void Triangle()
 	flags[1]=FLAG_NEGX;
 }
 
+// Mandelbrot's "Monkeys tree" (The Fractal Geometry of Nature, 1983):
+// 6 pieces of ratio 1/3 and 5 of ratio 1/(3*sqrt(3)), D~1.8687.
+// The long segments lie on the triangular lattice, the short ones join
+// triangle centres. Rec0's NEGX reverses AND mirrors a copy, so a copy
+// that is only reversed needs NEGX|NEGY, and one that is reversed and
+// mirrored needs only NEGX.
+void MonkeyTree()
+{
+	depth=3;
+	nep=12;
+	// chord 60 with the baseline on an Eisenstein grid row, bump on screen
+	float h=sqrt(3.)*10.; // height of a 1/3 triangle
+	float b=4*h;          // baseline
+	editxys[0]=flt2::New(0,b);
+	editxys[1]=flt2::New(10,b-h);
+	editxys[2]=flt2::New(20,b-2*h);
+	editxys[3]=flt2::New(40,b-2*h);
+	editxys[4]=flt2::New(50,b-h);
+	editxys[5]=flt2::New(40,b-4*h/3);
+	editxys[6]=flt2::New(30,b-5*h/3);
+	editxys[7]=flt2::New(20,b-4*h/3);
+	editxys[8]=flt2::New(20,b-2*h/3);
+	editxys[9]=flt2::New(20,b);
+	editxys[10]=flt2::New(40,b);
+	editxys[11]=flt2::New(60,b);
+	flags[0]=FLAG_NEGY;           // mirrored
+	flags[1]=FLAG_NEGX;           // reversed + mirrored
+	flags[2]=0;
+	flags[3]=FLAG_NEGX;           // reversed + mirrored
+	flags[4]=FLAG_NEGX;           // reversed + mirrored
+	flags[5]=FLAG_NEGY;           // mirrored
+	flags[6]=FLAG_NEGX|FLAG_NEGY; // reversed
+	flags[7]=FLAG_NEGX|FLAG_NEGY; // reversed
+	flags[8]=0;
+	flags[9]=FLAG_NEGX|FLAG_NEGY; // reversed
+	flags[10]=0;
+	method=0;
+}
+
 int style=0;
 
 void DrawCR(flt2* p, int cnt)
@@ -745,6 +784,7 @@ int main(int argc, charptr* argv)
 		.M("Koch curve","ex_koch").C([](SMenuItem&i)->int{Koch();return 0;})
 		.M("Dragon curve","ex_dragon").C([](SMenuItem&i)->int{Dragon();return 0;})
 		.M("Triangle curve","ex_dragon").C([](SMenuItem&i)->int{Triangle();return 0;})
+		.M("Monkeys tree","ex_monkey").C([](SMenuItem&i)->int{MonkeyTree();return 0;})
 	.P("View")
 		.M("Toggle helpers","view_helpers").C([](SMenuItem&i)->int{showHelpers=!showHelpers;return 0;})
 		.M("Next stype","view_style").C([](SMenuItem&i)->int{style++;return 0;})

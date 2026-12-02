@@ -23,6 +23,10 @@
 //
 // The native side loads libcurl.so.4 at run time (no curl headers needed to
 // build it). Build the library first: ./build_so.sh
+//
+// 'Scinc -js' takes http_dl.js instead (no .so needed): fetch() in a page,
+// where the site must allow cross-origin requests, and a blocking request in
+// a child process under Node. The results are the same byte for byte.
 
 #ifndef HTTP_H
 #define HTTP_H

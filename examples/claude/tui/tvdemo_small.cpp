@@ -4,6 +4,7 @@
 //
 //   ./build_so.sh                    once, builds the file and clock library
 //   Scinc tvdemo_small.cpp [file]    from this folder
+//   Scinc -js tvdemo_small.cpp   writes tvdemo_small.cpp.html, to run in a browser
 #define TV_GFX
 #define TV_GFX_SMALL
 #define G_SCREEN_SCALE 2

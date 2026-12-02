@@ -7,3 +7,6 @@ cmake-build-*
 .idea
 .vscode
 *.log
+*.cpp.js
+*.cpp.html
+code.js

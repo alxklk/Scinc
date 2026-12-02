@@ -155,7 +155,37 @@ int clipY1=25;
 int tvCurX=-1;
 int tvCurY=-1;
 int tvCurShown=0;
+int tvCurBig=0;       // the cursor is a block (an editor's overwrite mode); set with tvCurX
+int tvCurHide=0;      // the program draws the cursor itself: the terminal's stays at
+                      // tvCurX,tvCurY, hidden (for input methods); set with tvCurX
+// The screen can underline cells, so that a program may draw its cursors itself as
+// underlines (TV_UNDER). Every terminal is taken to, but the Linux console, which
+// shows underlined text in another colour instead; TV_UNDERLINE=0 or 1 decides.
+int tvUnder=1;
+int tvOutUnder=-1;    // the underline the terminal was last told, -1 not known
+int tvCurShape=0;     // the shape the terminal was last told: 1 a block, 0 its own
 int tvDirty=1;        // the screen needs drawing again
+int tvBlinkUsed=0;    // the last redraw drew something that blinks (TvBlinkOn)
+int tvBlinkDrawn=0;   // and the phase it drew
+
+int tvLastInput=0;    // term_ms() of the last key, click or paste, for a screen saver
+
+// For drawing something that blinks: 1 while it shows. It shows for 530 ms from the
+// last key or click, then is gone as long, and so on; the screen is drawn again when
+// that changes.
+int TvBlinkPhase()
+{
+	int t=term_ms()-tvLastInput;
+	if(t<0)t=0;
+	return 1-(t/530)%2;
+}
+
+int TvBlinkOn()
+{
+	tvBlinkUsed=1;
+	tvBlinkDrawn=TvBlinkPhase();
+	return tvBlinkDrawn;
+}
 int tvVga[8];
 
 // Colour themes. A cell keeps its VGA attribute and the theme decides the colours:
@@ -273,6 +303,10 @@ int TvToPal(int c)
 // or as the nearest of the 256 when the terminal has no 24-bit colour. Test it before
 // TV_C256, whose bit lies inside the fg here. See TvPixRgb.
 #define TV_RGB 0x40000000
+
+// TV_UNDER added to any attribute underlines the cell (the top bit, which no colour
+// form uses). Terminals get SGR 4; graphic windows draw a line under the cell.
+#define TV_UNDER (1<<31)
 
 // Roles: what the desktop draws with. A role attribute, TV_ROLE|r, takes the colours
 // of role r in the current theme. The built-in themes give a role the palette colours
@@ -706,7 +740,22 @@ void OutAnsi16(int fg, int bg)
 	OutByte('m');
 }
 
+void OutAttrColors(int at);
+
 void OutAttr(int at)
+{
+	int u=0;
+	if(at&TV_UNDER)u=1;
+	if(u!=tvOutUnder)
+	{
+		if(u)OutStr("\x1b[4m");
+		else OutStr("\x1b[24m");
+		tvOutUnder=u;
+	}
+	OutAttrColors(at&0x7FFFFFFF);
+}
+
+void OutAttrColors(int at)
 {
 	if(tvColors16)
 	{
@@ -864,10 +913,18 @@ void GfxFlush();
 void TvFlush()
 {
 #ifdef TV_GFX
+	// a block cursor is its cell in the colours the other way round
+	if(tvCurBig&&(tvCurX>=0))
+	{
+		int i=tvCurY*TV_MAXW+tvCurX;
+		int at=tvAt[i];
+		tvAt[i]=TV_RGB|(TvTo15(TvAtBg(at))<<15)|TvTo15(TvAtFg(at));
+	}
 	GfxFlush();
 	return;
 #endif
 	int curAt=-1;
+	tvOutUnder=-1;   // whatever came between flushes (a reset), SGR 4 or 24 goes first
 	int penX=-1;
 	int penY=-1;
 	for(int y=0;y<tvH;y++)
@@ -895,11 +952,25 @@ void TvFlush()
 			}
 		}
 	}
-	if(tvCurX>=0)
+	if((tvCurX>=0)&&tvCurHide)
+	{
+		OutMove(tvCurX,tvCurY);
+		if(tvCurShown)OutStr("\x1b[?25l");
+		tvCurShown=0;
+	}
+	else if(tvCurX>=0)
 	{
 		OutMove(tvCurX,tvCurY);
 		if(!tvCurShown)OutStr("\x1b[?25h");
 		tvCurShown=1;
+		// a blinking block, or back to the terminal's own (DECSCUSR; terminals that
+		// do not know it leave the cursor as it is)
+		if(tvCurBig!=tvCurShape)
+		{
+			if(tvCurBig)OutStr("\x1b[1 q");
+			else OutStr("\x1b[0 q");
+			tvCurShape=tvCurBig;
+		}
 	}
 	else
 	{
@@ -1887,7 +1958,6 @@ int tvMenuKey=K_F10; // opens the menu bar; a program may set another key before
 int tvKeyGrab=-1;    // a window whose TvAppKey gets keys before the keyboard map, or -1
 int tvTickMs=0;      // set above 0 for a TvAppTick timer, for animation and games
 int tvNextTick=0;
-int tvLastInput=0;   // term_ms() of the last key, click or paste, for a screen saver
 int tvScreenTaken=0; // the program draws the whole screen itself and calls TvFlush, as a
                      // screen saver does; the next key or click only clears this
 
@@ -4004,6 +4074,9 @@ void TvRedraw()
 			tvShadeG[i]=0;
 	tvShadeGen++;
 	tvCurX=-1;
+	tvCurBig=0;
+	tvCurHide=0;
+	tvBlinkUsed=0;
 	tvPixN=0;
 	TvClip(0,0,tvW,tvH);
 	TvDrawDesk();
@@ -4043,6 +4116,11 @@ void DecodeMouse()
 	evX=x-1;
 	evY=y-1;
 	evBtn=b&3;
+	// the keys held: 4 Shift, 8 Alt, 16 Ctrl (a terminal may keep some for itself)
+	evMod=0;
+	if(b&4)evMod=evMod|MOD_SHIFT;
+	if(b&8)evMod=evMod|MOD_ALT;
+	if(b&16)evMod=evMod|MOD_CTRL;
 	if(b&64)
 	{
 		evType=EV_WHEEL;
@@ -5906,6 +5984,14 @@ int TvRun(int stopWin)
 			}
 		}
 		int wait=200;
+		if(tvBlinkUsed)
+		{
+			// until what blinks is to change
+			int t=term_ms()-tvLastInput;
+			if(t<0)t=0;
+			int left=530-t%530;
+			if(left<wait)wait=left;
+		}
 		if(tvTickMs>0)
 		{
 			int left=tvNextTick-term_ms();
@@ -5931,6 +6017,7 @@ int TvRun(int stopWin)
 				tvClockSec=sec;
 				tvDirty=1;
 			}
+			if(tvBlinkUsed&&(TvBlinkPhase()!=tvBlinkDrawn))tvDirty=1;
 			TvCheckSize();
 		}
 		else if(evType==EV_KEY)
@@ -6391,6 +6478,15 @@ void TvInit()
 		tvColors16=1;
 		tvTrueColor=0;
 	}
+	char term[40];
+	if(run_env("TERM",&term[0],40))
+		if((term[0]=='l')&&(term[1]=='i')&&(term[2]=='n')&&(term[3]=='u')&&(term[4]=='x'))tvUnder=0;
+	char under[8];
+	if(run_env("TV_UNDERLINE",&under[0],8))
+	{
+		if(under[0]=='0')tvUnder=0;
+		if(under[0]=='1')tvUnder=1;
+	}
 	tvW=term_cols();
 	tvH=term_rows();
 	if(tvW>TV_MAXW)tvW=TV_MAXW;
@@ -6424,6 +6520,8 @@ void TvDone()
 	return;
 #endif
 	OutStr("\x1b>\x1b[?2004l\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?7h\x1b[?25h\x1b[0m\x1b[?1049l");
+	if(tvCurShape)OutStr("\x1b[0 q");
+	tvCurShape=0;
 	OutFlush();
 	term_close();
 }
@@ -6472,6 +6570,8 @@ void TvPeekScreen()
 	return;
 #endif
 	OutStr("\x1b[?2004l\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?7h\x1b[0m\x1b[?1049l\x1b[?25h");
+	if(tvCurShape)OutStr("\x1b[0 q");
+	tvCurShape=0;
 	OutFlush();
 	int c=-1;
 	while(c<0)c=term_read(1000);

@@ -715,6 +715,9 @@ void GfxPresent()
 }
 
 // Draws the cells that changed since the last call, like TvFlush does for a terminal.
+int gfxUnder[TV_CELLS];   // the changed cells that are underlined
+int gfxUnderN=0;
+
 void GfxFlush()
 {
 	if((tvCurX!=gfxCurX)||(tvCurY!=gfxCurY))
@@ -726,6 +729,7 @@ void GfxFlush()
 	}
 	GfxPixels();
 	gfxN=0;
+	gfxUnderN=0;
 	// no further than the render target: right after a new window (a new pixel
 	// scale) the grid is its old size until TvCheckSize, and the interpreter's
 	// rasterizer does not clip strokes to the target, so a glyph past its edge
@@ -746,6 +750,11 @@ void GfxFlush()
 			{
 				tvPrevCh[i]=ch;
 				tvPrevAt[i]=at;
+				if(at&TV_UNDER)
+				{
+					gfxUnder[gfxUnderN]=i;
+					gfxUnderN++;
+				}
 				if(ch==TV_PIXCH)
 				{
 					if(TvIsPixCell(ch,at))continue;   // GfxPixels drew it
@@ -814,7 +823,12 @@ void GfxFlush()
 	}
 	tvG.UnClip();
 #endif
-	if(gfxCurX>=0)
+	for(int k=0;k<gfxUnderN;k++)
+	{
+		int i=gfxUnder[k];
+		tvG.fillrect((i%TV_MAXW)*GFX_CW,(i/TV_MAXW)*GFX_CH+GFX_CH-3,GFX_CW,2,TvAtFg(tvAt[i]));
+	}
+	if((gfxCurX>=0)&&!tvCurBig&&!tvCurHide)
 	{
 		int i=gfxCurY*TV_MAXW+gfxCurX;
 		tvG.fillrect(gfxCurX*GFX_CW,gfxCurY*GFX_CH+GFX_CH-3,GFX_CW,2,TvAtFg(tvAt[i]));
@@ -996,6 +1010,10 @@ void GfxEvent(SScincEvent& e)
 		if(t=='MMDN')evBtn=1;
 		if(t=='MRDN')evBtn=2;
 		gfxBtn=evBtn;
+		evMod=0;
+		if(gfxShift)evMod=evMod|MOD_SHIFT;
+		if(gfxAlt)evMod=evMod|MOD_ALT;
+		if(gfxCtrl)evMod=evMod|MOD_CTRL;
 		evType=EV_MDOWN;
 		return;
 	}

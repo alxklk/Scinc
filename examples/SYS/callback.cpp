@@ -3,9 +3,9 @@
 
 int n=0;
 
-int CallBack()
+int CallBack(SScincEvent ev)
 {
-	if(!n%50)printf("Callback %i\n", n);
+	if(n%50==0)printf("Callback %i\n", n);
 	n++;
 	return 123;
 }
@@ -13,6 +13,7 @@ int CallBack()
 
 int main()
 {
+	SetEventCallback(&CallBack);
 	while(true)
 	{
 		Poll();

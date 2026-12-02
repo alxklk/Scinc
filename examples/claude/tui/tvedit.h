@@ -3,6 +3,20 @@
 // forwards the hooks to DrawViewer, ViewerKey, ViewerMouse, EdCanClose, EdPaste, EdClosed
 // and EdCommand, calls EdInit once and defines RunSaveAs to ask for a file name.
 //
+// A window can have more cursors (up to ED_MAXCUR+1): Ctrl+click (or Alt+click)
+// adds or removes one, Ctrl+Alt+Up and Down add one on the line above or below, CM_ADDNEXT (Ctrl+D)
+// selects the word and then adds its next occurrence, CM_CURSLINES puts one on each
+// line of the selection, and typing on a block of columns types on each of its lines.
+// The cursor keys, typing, Backspace, Delete, Enter, Tab and copy, cut and paste work
+// at all of them; Esc or a plain click leaves one.
+//
+// Ins switches between inserting and overwriting (edOver, for all windows). The
+// editor draws all its cursors itself, blinking (TvBlinkOn): an underline when
+// inserting, a block (the cell in reverse) when overwriting. Where the screen cannot
+// underline (tvUnder: the Linux console) the other cursors are blocks, the main one
+// is the terminal's own (a block when overwriting, tvCurBig, where the terminal can
+// change its shape), and the frame shows I or O after the position.
+//
 // All text lives in one pool of NUL-terminated lines, and every window owns a run of
 // entries in the line tables. A line that outgrows its room moves to the end of the
 // pool. The space it leaves is reclaimed when the pool fills up.
@@ -27,6 +41,8 @@
 #define CM_MATCH 163
 #define CM_MARKSEL 164   // start or stop selecting with the plain cursor keys (as mc's F3)
 #define CM_MARKBLK 165   // the same for a block of columns (Shift+F3)
+#define CM_ADDNEXT 166   // select the word, then add a cursor at its next occurrence
+#define CM_CURSLINES 167 // a cursor on each line of the selection or the block
 
 // the input histories the editor's dialogs use (tv.h has 1..16; programs take the low ones)
 #define ED_HIST_FIND 14
@@ -42,6 +58,7 @@
 #define ED_CLIPMAX 1000000
 int edTab=4;         // the columns between tab stops (Options)
 int edInvis=0;       // tabs, spaces and line ends show as marks
+int edOver=0;        // overwrite mode (Ins): typing replaces the character at the cursor
 
 #define AT_SELECT A_ED_SELECT
 
@@ -590,9 +607,177 @@ void EdSetErr(char* s)
 	StrCpy(&edErr[0],s,300);
 }
 
+int edErrHold=0;      // errors wait until all the cursors have had their turn
+int edErrSeen=0;
+
 void EdShowErr()
 {
+	if(edErrHold)
+	{
+		edErrSeen=1;
+		return;
+	}
 	TvMessage("Editor",&edErr[0],0);
+}
+
+// ---------------------------------------------------------------- more cursors: data
+
+// Besides its cursor in ed[win], a window may have up to ED_MAXCUR others, kept in
+// edCur[win] in the order they come in the text, each with its own selection (never a
+// block) and column for Up and Down. The text they are in moves them: EdRawInsert and
+// EdRawDelete shift every one but the cursor being worked on (edCurAt).
+#define ED_MAXCUR 500
+#define CU_Y 0
+#define CU_X 1
+#define CU_AY 2
+#define CU_AX 3
+#define CU_SEL 4
+#define CU_WANT 5
+#define CU_SIZE 6
+EdInts edCur[TV_MAXWIN];
+int edCurN[TV_MAXWIN];    // the other cursors, 0 when there is one
+int edCurHas[TV_MAXWIN];  // edCur[win] is allocated
+int edCurAt=-1;           // while EdEach works: the slot whose cursor is in ed[win]
+int edMultiG=-1;          // and the undo group all its edits go in, -2 until the first
+int edPadGroup=-1;        // the group of the spaces EdBlockToCursors added, or -1
+
+// A position after an insert at y,x that ends at ey,ex. One right at y,x goes after.
+void EdCurShiftIns(int* c, int o, int y, int x, int ey, int ex)
+{
+	int py=c[o];
+	int px=c[o+1];
+	if((py==y)&&(px>=x))
+	{
+		c[o]=ey;
+		c[o+1]=ex+px-x;
+	}
+	else if(py>y)c[o]=py+ey-y;
+}
+
+// A position after the text from y1,x1 to y2,x2 goes; one inside it goes to its start.
+void EdCurShiftDel(int* c, int o, int y1, int x1, int y2, int x2)
+{
+	int py=c[o];
+	int px=c[o+1];
+	if((py<y1)||((py==y1)&&(px<=x1)))return;
+	if((py<y2)||((py==y2)&&(px<x2)))
+	{
+		c[o]=y1;
+		c[o+1]=x1;
+	}
+	else if(py==y2)
+	{
+		c[o]=y1;
+		c[o+1]=x1+px-x2;
+	}
+	else c[o]=py-(y2-y1);
+}
+
+void EdCurInserted(int win, int y, int x, int ey, int ex)
+{
+	int n=edCurN[win];
+	if(n==0)return;
+	int* c=edCur[win];
+	for(int s=0;s<n;s++)
+		if(s!=edCurAt)
+		{
+			EdCurShiftIns(c,s*CU_SIZE+CU_Y,y,x,ey,ex);
+			EdCurShiftIns(c,s*CU_SIZE+CU_AY,y,x,ey,ex);
+		}
+}
+
+void EdCurDeleted(int win, int y1, int x1, int y2, int x2)
+{
+	int n=edCurN[win];
+	if(n==0)return;
+	int* c=edCur[win];
+	for(int s=0;s<n;s++)
+		if(s!=edCurAt)
+		{
+			EdCurShiftDel(c,s*CU_SIZE+CU_Y,y1,x1,y2,x2);
+			EdCurShiftDel(c,s*CU_SIZE+CU_AY,y1,x1,y2,x2);
+		}
+}
+
+void EdCurReady(int win)
+{
+	if(edCurHas[win])return;
+	int* c=malloc((ED_MAXCUR+1)*CU_SIZE*4);
+	edCur[win]=c;
+	edCurHas[win]=1;
+}
+
+// The cursor in ed[win] to record o of c, and back.
+void EdCurPut(int win, int* c, int o)
+{
+	TEdit& e=ed[win];
+	c[o+CU_Y]=e.cy;
+	c[o+CU_X]=e.cx;
+	c[o+CU_AY]=e.ay;
+	c[o+CU_AX]=e.ax;
+	c[o+CU_SEL]=e.sel;
+	c[o+CU_WANT]=e.want;
+}
+
+void EdCurGet(int win, int* c, int o)
+{
+	TEdit& e=ed[win];
+	e.cy=c[o+CU_Y];
+	e.cx=c[o+CU_X];
+	e.ay=c[o+CU_AY];
+	e.ax=c[o+CU_AX];
+	e.sel=c[o+CU_SEL];
+	e.want=c[o+CU_WANT];
+	e.block=0;
+}
+
+void EdCurStore(int win, int s)
+{
+	EdCurPut(win,edCur[win],s*CU_SIZE);
+}
+
+void EdCurLoad(int win, int s)
+{
+	EdCurGet(win,edCur[win],s*CU_SIZE);
+}
+
+// Back to the one cursor of ed[win].
+void EdCurClear(int win)
+{
+	edCurN[win]=0;
+}
+
+int EdPosCmp(int y1, int x1, int y2, int x2)
+{
+	if(y1!=y2)return y1-y2;
+	return x1-x2;
+}
+
+// The text a cursor record covers, set by EdCurSpan: its start and end.
+int cuY1=0;
+int cuX1=0;
+int cuY2=0;
+int cuX2=0;
+
+void EdCurSpan(int* c, int o)
+{
+	cuY1=c[o+CU_Y];
+	cuX1=c[o+CU_X];
+	cuY2=cuY1;
+	cuX2=cuX1;
+	if(!c[o+CU_SEL])return;
+	int ay=c[o+CU_AY];
+	int ax=c[o+CU_AX];
+	if(EdPosCmp(ay,ax,cuY1,cuX1)<0)
+	{
+		cuY1=ay;
+		cuX1=ax;
+	}
+	else
+	{
+		cuY2=ay;
+		cuX2=ax;
+	}
 }
 
 // Copies every line to the spare pool, leaving out the gaps.
@@ -774,6 +959,7 @@ int EdRawInsert(int win, int y, int x, char* s, int n)
 		edEndY=y;
 		edEndX=x+n;
 		EdRehl(t,y);
+		EdCurInserted(win,y,x,edEndY,edEndX);
 		return 1;
 	}
 	int tail=len-x;
@@ -815,6 +1001,7 @@ int EdRawInsert(int win, int y, int x, char* s, int n)
 		o=e+1;
 	}
 	EdRehl(t,y);
+	EdCurInserted(win,y,x,edEndY,edEndX);
 	return 1;
 }
 
@@ -853,6 +1040,7 @@ void EdRawDelete(int win, int y1, int x1, int y2, int x2)
 		t.d=t.d-(y2-y1);
 	}
 	EdRehl(t,y1);
+	EdCurDeleted(win,y1,x1,y2,x2);
 }
 
 // The bytes of the text between two positions, as EdGetText writes it.
@@ -957,6 +1145,9 @@ void EdUndoTrim(int win, int needText)
 void EdLog(int win, int kind, int y, int x, char* s, int n)
 {
 	TEdit& e=ed[win];
+	// the edits at all the cursors undo together
+	if(edMultiG==-2)edMultiG=edGroup;
+	if(edMultiG>=0)edGroup=edMultiG;
 	if(!edHasLog[win])
 	{
 		int* newRec=malloc(ED_UNDORECS*R_SIZE*4);
@@ -1804,7 +1995,8 @@ int EdPutText(int win, char* s, int n)
 	if(!EdDeleteSel(win))return 0;
 	if(!EdInsert(win,e.cy,e.cx,s,n))
 	{
-		if(hadSel)EdUndo(win);
+		// (with more cursors an undo would take back their edits too)
+		if(hadSel&&(edCurAt<0))EdUndo(win);
 		return 0;
 	}
 	EdSetCursor(win,edEndY,edEndX);
@@ -1945,6 +2137,20 @@ void EdType(int win, char* s, int n, int isSpace)
 		EdKindGroup(e,1);
 		// a word at a time
 		if(isSpace)edGroup++;
+	}
+	// overwriting takes the character at the cursor first, in the same step to undo;
+	// at the line's end it adds
+	if(edOver&&!e.sel)
+	{
+		TWin& t=tvWin[win];
+		int i=t.c+e.cy;
+		if(e.cx<vwLen[i])
+		{
+			int q=vwLine[i]+e.cx;
+			int from=q;
+			TvUtf8(vwText,q);
+			if(!EdDelete(win,e.cy,e.cx,e.cy,e.cx+q-from))EdShowErr();
+		}
 	}
 	if(!EdPutText(win,s,n))EdShowErr();
 	e.lastKind=1;
@@ -2120,6 +2326,7 @@ void EdResetWindow(int win)
 	e.crlf=0;
 	e.skipGroup=-1;
 	e.lastKind=0;
+	edCurN[win]=0;
 	EdUndoClear(e);
 	e.savedVer=e.ver;
 }
@@ -2801,6 +3008,52 @@ int EdSameLine(int i)
 	return any;
 }
 
+// The other cursors on line k (len bytes) in edCurMk: 1 a selected byte (len: the
+// line end), 2 a cursor there. 0 if there are none.
+int edCurMk[4100];
+
+int EdCurMarks(int win, int k, int len)
+{
+	int n=edCurN[win];
+	int* c=edCur[win];
+	int lim=len+1;
+	if(lim>4096)lim=4096;
+	int any=0;
+	for(int s=0;s<n;s++)
+	{
+		int o=s*CU_SIZE;
+		EdCurSpan(c,o);
+		if(cuY1>k)break;
+		if(cuY2<k)continue;
+		if(!any)
+		{
+			for(int q=0;q<lim;q++)
+				edCurMk[q]=0;
+			any=1;
+		}
+		if(c[o+CU_SEL])
+		{
+			int a=0;
+			int b=len+1;
+			if(k==cuY1)a=cuX1;
+			if(k==cuY2)b=cuX2;
+			if(b>lim)b=lim;
+			for(int q=a;q<b;q++)
+				edCurMk[q]=edCurMk[q]|1;
+		}
+		if((c[o+CU_Y]==k)&&(c[o+CU_X]<lim))edCurMk[c[o+CU_X]]=edCurMk[c[o+CU_X]]|2;
+	}
+	return any;
+}
+
+// A cell with a cursor on it: underlined when inserting (where the screen can
+// underline), else in its colours the other way round, a block.
+int EdCaretAt(int at, int big)
+{
+	if(tvUnder&&!big)return at|TV_UNDER;
+	return TV_RGB|(TvTo15(TvAtBg(at))<<15)|TvTo15(TvAtFg(at));
+}
+
 void DrawViewer(int win)
 {
 	TWin& t=tvWin[win];
@@ -2835,6 +3088,10 @@ void DrawViewer(int win)
 		int selB=-1;
 		int inBlk=blk&&(k>=edBY1)&&(k<=edBY2);
 		int same=EdSameLine(i);
+		int mk=0;
+		if(edCurN[win]>0)mk=EdCurMarks(win,k,vwLen[i]);
+		int blinkOn=1;
+		if(mk)blinkOn=TvBlinkOn();
 		if(e.sel&&!blk)
 			if((k>=edY1)&&(k<=edY2))
 			{
@@ -2892,6 +3149,12 @@ void DrawViewer(int win)
 				if(same&&(off<4096))
 					if(edSameAt[off]==1)at=A_ED_MATCH;
 				if((off>=selA)&&(off<selB))at=AT_SELECT;
+				int caret=0;
+				if(mk&&(off<4096))
+				{
+					if(edCurMk[off]&1)at=AT_SELECT;
+					if(blinkOn)caret=edCurMk[off]&2;
+				}
 				if(inBlk&&(col>=edBC1)&&(col<edBC2))at=AT_SELECT;
 				if((k==edBmY)&&(off==edBmX))
 				{
@@ -2900,6 +3163,7 @@ void DrawViewer(int win)
 				}
 				if((k==edBmY2)&&(off==edBmX2))at=A_ED_MATCH;
 				int c=TvUtf8(vwText,p);
+				int cc=col;
 				// the marks of invisible characters, dim unless selected or found
 				int mat=at;
 				if((at==HL_TEXT)||(at==HL_COMMENT)||(at==HL_STRING))mat=A_ED_LINENO;
@@ -2937,6 +3201,18 @@ void DrawViewer(int win)
 					if(col>=base)EdPutCell(x0+col-base,t.y+1+j,c,at);
 					col++;
 				}
+				// another cursor, as a cell in reverse
+				if(caret&&(cc>=base)&&(cc-base<cols))
+				{
+					int ch=c;
+					if(c==9)
+					{
+						ch=' ';
+						if(edInvis)ch=0x2192;
+					}
+					else if(edInvis&&(c==' '))ch=0xB7;
+					EdPutCell(x0+cc-base,t.y+1+j,ch,EdCaretAt(at,edOver&&!e.ro));
+				}
 				// the rest of a very long line is out of sight
 				if(col-base>=cols)break;
 			}
@@ -2945,8 +3221,17 @@ void DrawViewer(int win)
 			{
 				int lc=' ';
 				if(edInvis&&(k+1<t.d))lc=0xB6;
-				if(selB>vwLen[i])TvPut(x0+col-base,t.y+1+j,lc,AT_SELECT);
+				int em=0;
+				if(mk&&(vwLen[i]<4096))em=edCurMk[vwLen[i]];
+				int la=A_ED_LINENO;
+				if((selB>vwLen[i])||(em&1))la=AT_SELECT;
+				if(la==AT_SELECT)TvPut(x0+col-base,t.y+1+j,lc,AT_SELECT);
 				else if(lc!=' ')TvPut(x0+col-base,t.y+1+j,lc,A_ED_LINENO);
+				if((em&2)&&blinkOn)
+				{
+					if(la!=AT_SELECT)la=A_ED_TEXT;
+					TvPut(x0+col-base,t.y+1+j,lc,EdCaretAt(la,edOver&&!e.ro));
+				}
 			}
 			// and a block goes on past the line's end
 			if(inBlk&&(r==edRowN-1))
@@ -2974,6 +3259,18 @@ void DrawViewer(int win)
 			{
 				tvCurX=sx;
 				tvCurY=sy;
+				if(tvUnder)
+				{
+					// drawn here, so that it has the mode's shape in any terminal, and
+					// blinks with the others
+					tvCurHide=1;
+					if(TvBlinkOn())
+					{
+						int ci=sy*TV_MAXW+sx;
+						TvPut(sx,sy,tvCh[ci],EdCaretAt(tvAt[ci],edOver&&!e.ro));
+					}
+				}
+				else tvCurBig=edOver&&!e.ro;
 			}
 		}
 	}
@@ -2994,6 +3291,19 @@ void DrawViewer(int win)
 		if(blk)pc=e.bcc;
 		snprintf(&pos[0],40," %i:%i ",e.cy+1,pc+1);
 		int after=TvText(t.x+3,t.y+t.h-1,&pos[0],A_WIN_FRAME);
+		// without underlines the terminal's cursor stands in, and it may not change its
+		// shape, so the mode shows here too
+		if(!e.ro&&!tvUnder)
+		{
+			if(edOver)after=TvText(after,t.y+t.h-1,"O ",A_WIN_FRAME);
+			else after=TvText(after,t.y+t.h-1,"I ",A_WIN_FRAME);
+		}
+		if(edCurN[win]>0)
+		{
+			char nc[24];
+			snprintf(&nc[0],24,"%i cursors ",edCurN[win]+1);
+			after=TvText(after,t.y+t.h-1,&nc[0],A_WIN);
+		}
 		if(e.mark==1)after=TvText(after,t.y+t.h-1,"Selecting ",A_WIN);
 		if(e.mark==2)after=TvText(after,t.y+t.h-1,"Selecting a block ",A_WIN);
 		if(e.ro)TvText(after,t.y+t.h-1,"Read only ",A_WIN);
@@ -3211,9 +3521,715 @@ int EdDedent(int win)
 	return 1;
 }
 
+// ---------------------------------------------------------------- more cursors
+
+void EdMouseTo(int win, int x, int y, int extend);
+
+int edOrd[ED_MAXCUR+1];
+int edCurTmp[(ED_MAXCUR+1)*CU_SIZE];
+
+// Puts the cursors in text order and makes one of those that meet: at the same place,
+// or with selections that overlap or touch a bare cursor. ed[win] keeps its cursor,
+// joined with the others that meet it.
+void EdCurTidy(int win)
+{
+	int n=edCurN[win];
+	if(n==0)return;
+	int* c=edCur[win];
+	EdCurStore(win,n);
+	int m=n+1;
+	for(int i=0;i<m;i++)
+		edOrd[i]=i;
+	// by where they start; they are mostly in order already
+	for(int i=1;i<m;i++)
+	{
+		int v=edOrd[i];
+		EdCurSpan(c,v*CU_SIZE);
+		int vy=cuY1;
+		int vx=cuX1;
+		int j=i-1;
+		while(j>=0)
+		{
+			EdCurSpan(c,edOrd[j]*CU_SIZE);
+			if(EdPosCmp(cuY1,cuX1,vy,vx)<=0)break;
+			edOrd[j+1]=edOrd[j];
+			j--;
+		}
+		edOrd[j+1]=v;
+	}
+	int k=0;
+	int prim=0;
+	int ly1=0;
+	int lx1=0;
+	int ly2=0;
+	int lx2=0;
+	for(int i=0;i<m;i++)
+	{
+		int s=edOrd[i];
+		int o=s*CU_SIZE;
+		EdCurSpan(c,o);
+		if(k>0)
+		{
+			int cmp=EdPosCmp(cuY1,cuX1,ly2,lx2);
+			int empty=(cuY1==cuY2)&&(cuX1==cuX2);
+			int lastEmpty=(ly1==ly2)&&(lx1==lx2);
+			if((cmp<0)||((cmp==0)&&(empty||lastEmpty)))
+			{
+				// one selection over both, the way the earlier one points
+				int lo=(k-1)*CU_SIZE;
+				if(EdPosCmp(cuY2,cuX2,ly2,lx2)>0)
+				{
+					ly2=cuY2;
+					lx2=cuX2;
+				}
+				int back=edCurTmp[lo+CU_SEL]&&(EdPosCmp(edCurTmp[lo+CU_Y],edCurTmp[lo+CU_X],edCurTmp[lo+CU_AY],edCurTmp[lo+CU_AX])<0);
+				if(back)
+				{
+					edCurTmp[lo+CU_Y]=ly1;
+					edCurTmp[lo+CU_X]=lx1;
+					edCurTmp[lo+CU_AY]=ly2;
+					edCurTmp[lo+CU_AX]=lx2;
+				}
+				else
+				{
+					edCurTmp[lo+CU_Y]=ly2;
+					edCurTmp[lo+CU_X]=lx2;
+					edCurTmp[lo+CU_AY]=ly1;
+					edCurTmp[lo+CU_AX]=lx1;
+				}
+				edCurTmp[lo+CU_SEL]=(ly1!=ly2)||(lx1!=lx2);
+				if(s==n)prim=k-1;
+				continue;
+			}
+		}
+		int to=k*CU_SIZE;
+		for(int f=0;f<CU_SIZE;f++)
+			edCurTmp[to+f]=c[o+f];
+		if(s==n)prim=k;
+		ly1=cuY1;
+		lx1=cuX1;
+		ly2=cuY2;
+		lx2=cuX2;
+		k++;
+	}
+	int j=0;
+	for(int i=0;i<k;i++)
+	{
+		if(i==prim)EdCurGet(win,&edCurTmp[0],i*CU_SIZE);
+		else
+		{
+			for(int f=0;f<CU_SIZE;f++)
+				c[j*CU_SIZE+f]=edCurTmp[i*CU_SIZE+f];
+			j++;
+		}
+	}
+	edCurN[win]=j;
+}
+
+// How many of the other cursors come before the one in ed[win].
+int EdCurRank(int win)
+{
+	TEdit& e=ed[win];
+	int n=edCurN[win];
+	int* c=edCur[win];
+	int ey=e.cy;
+	int ex=e.cx;
+	if(e.sel)
+		if(EdPosCmp(e.ay,e.ax,ey,ex)<0)
+		{
+			ey=e.ay;
+			ex=e.ax;
+		}
+	int r=0;
+	while(r<n)
+	{
+		EdCurSpan(c,r*CU_SIZE);
+		if(EdPosCmp(cuY1,cuX1,ey,ex)>0)break;
+		r++;
+	}
+	return r;
+}
+
+// The slot of the cursor that is r-th in the text, with ed[win]'s in slot n (rank pr).
+int EdCurSlot(int r, int n, int pr)
+{
+	if(r<pr)return r;
+	if(r==pr)return n;
+	return r-1;
+}
+
+#define OP_NAV 1     // a cursor key
+#define OP_TYPE 2    // typing the text
+#define OP_BACK 3
+#define OP_DEL 4
+#define OP_ENTER 5
+#define OP_DELSEL 6  // the selection goes
+#define OP_PUT 7     // the text in place of the selection
+#define OP_PART 8    // each cursor its own line of the text
+#define OP_WORD 9    // select the word there
+int edPartAt[ED_MAXCUR+2];   // where each cursor's line of the text starts, for OP_PART
+
+// Does op at every cursor, ed[win]'s last, so that it is the one the window follows.
+// The edits are one step to undo, and an error shows once.
+void EdEach(int win, int op, int key, char* text, int n)
+{
+	TWin& t=tvWin[win];
+	TEdit& e=ed[win];
+	EdCurReady(win);
+	int m=edCurN[win];
+	int* c=edCur[win];
+	int pr=EdCurRank(win);
+	EdCurStore(win,m);
+	edCurN[win]=m+1;
+	int a=t.a;
+	int b=t.b;
+	int te=t.e;
+	edMultiG=-2;
+	if(edPadGroup>=0)edMultiG=edPadGroup;
+	edPadGroup=-1;
+	edErrHold=1;
+	edErrSeen=0;
+	for(int s=0;s<=m;s++)
+	{
+		edCurAt=s;
+		EdCurLoad(win,s);
+		int rank=s;
+		if(s==m)rank=pr;
+		else if(s>=pr)rank=s+1;
+		if(op==OP_NAV)EdNavKey(win,key);
+		else if(op==OP_TYPE)
+		{
+			if(key=='}')EdDedent(win);
+			EdType(win,text,n,key==' ');
+		}
+		else if(op==OP_BACK)EdEraseBack(win);
+		else if(op==OP_DEL)EdEraseForward(win);
+		else if(op==OP_ENTER)EdEnter(win);
+		else if(op==OP_WORD)
+		{
+			if(!e.sel)EdSelectWord(win);
+		}
+		else if(op==OP_DELSEL)
+		{
+			if(!EdDeleteSel(win))EdShowErr();
+		}
+		else if(op==OP_PUT)
+		{
+			if(!EdPutText(win,text,n))EdShowErr();
+		}
+		else if(op==OP_PART)
+		{
+			int p=edPartAt[rank];
+			int q=edPartAt[rank+1]-1;
+			if(!EdPutText(win,&text[p],q-p))EdShowErr();
+		}
+		EdCurStore(win,s);
+		// only ed[win]'s cursor scrolls the window
+		if(s<m)
+		{
+			t.a=a;
+			t.b=b;
+			t.e=te;
+		}
+	}
+	edCurAt=-1;
+	edMultiG=-1;
+	edErrHold=0;
+	edCurN[win]=m;
+	EdCurLoad(win,m);
+	EdCurTidy(win);
+	if(edErrSeen)EdShowErr();
+}
+
+// Adds a cursor: the one in ed[win] joins the others, and ed[win] takes y,x.
+int EdCurAdd(int win, int y, int x)
+{
+	TEdit& e=ed[win];
+	EdCurReady(win);
+	int n=edCurN[win];
+	if(n>=ED_MAXCUR)
+	{
+		char msg[80];
+		snprintf(&msg[0],80,"There can be no more than %i cursors.",ED_MAXCUR+1);
+		TvMessage("Editor",&msg[0],0);
+		return 0;
+	}
+	if(e.block)
+	{
+		e.block=0;
+		e.sel=0;
+	}
+	e.mark=0;
+	EdCurStore(win,n);
+	edCurN[win]=n+1;
+	e.cy=y;
+	e.cx=x;
+	e.sel=0;
+	e.want=-1;
+	return 1;
+}
+
+// Ctrl+Alt+Up and Down: a new cursor on the line above or below, in the same column.
+void EdCurAddLine(int win, int dy)
+{
+	TWin& t=tvWin[win];
+	TEdit& e=ed[win];
+	int y=e.cy+dy;
+	if((y<0)||(y>=t.d))return;
+	int want=e.want;
+	if(want<0)want=EdCol(t.c+e.cy,e.cx);
+	if(e.sel&&e.block)want=e.bcc;
+	if(!EdCurAdd(win,y,EdByteAt(t.c+y,want)))return;
+	e.want=want;
+	EdCurTidy(win);
+	EdReveal(win);
+}
+
+// Ctrl+click: a cursor there, or none if there was one.
+void EdCurClick(int win, int x, int y)
+{
+	TEdit& e=ed[win];
+	EdCurReady(win);
+	if(e.block)
+	{
+		e.block=0;
+		e.sel=0;
+	}
+	e.mark=0;
+	int n=edCurN[win];
+	int* c=edCur[win];
+	EdCurStore(win,n);
+	int oy=e.cy;
+	int ox=e.cx;
+	EdMouseTo(win,x,y,0);
+	if((e.cy==oy)&&(e.cx==ox))
+	{
+		// on ed[win]'s own: the last of the others takes its place
+		if(n>0)
+		{
+			EdCurLoad(win,n-1);
+			edCurN[win]=n-1;
+		}
+		else EdCurLoad(win,n);
+		EdReveal(win);
+		return;
+	}
+	for(int s=0;s<n;s++)
+		if((c[s*CU_SIZE+CU_Y]==e.cy)&&(c[s*CU_SIZE+CU_X]==e.cx))
+		{
+			for(int k=s*CU_SIZE;k<n*CU_SIZE;k++)
+				c[k]=c[k+CU_SIZE];
+			edCurN[win]=n-1;
+			EdCurLoad(win,n-1);
+			EdReveal(win);
+			return;
+		}
+	if(n>=ED_MAXCUR)
+	{
+		EdCurLoad(win,n);
+		EdCurAdd(win,0,0);   // says why
+		return;
+	}
+	edCurN[win]=n+1;
+	EdCurTidy(win);
+}
+
+// Ctrl+D: selects the word at the cursor (at each, with more), or with one line's text
+// selected, adds a cursor that selects where it occurs next (after the last one, from
+// the top again at the end).
+void EdAddNext(int win)
+{
+	TWin& t=tvWin[win];
+	TEdit& e=ed[win];
+	if(e.block)
+	{
+		e.block=0;
+		e.sel=0;
+	}
+	if(!e.sel)
+	{
+		if(edCurN[win]>0)EdEach(win,OP_WORD,0,"",0);
+		else EdSelectWord(win);
+		return;
+	}
+	EdSelRange(e);
+	if(edY1!=edY2)return;
+	int n=edX2-edX1;
+	if((n<=0)||(n>255))return;
+	char pat[256];
+	int sp=vwLine[t.c+edY1]+edX1;
+	for(int k=0;k<n;k++)
+		pat[k]=vwText[sp+k];
+	EdCurReady(win);
+	int* c=edCur[win];
+	int m=edCurN[win];
+	// from after the last cursor in the text
+	int y=edY2;
+	int x=edX2;
+	if(m>0)
+	{
+		EdCurSpan(c,(m-1)*CU_SIZE);
+		if(EdPosCmp(cuY2,cuX2,y,x)>0)
+		{
+			y=cuY2;
+			x=cuX2;
+		}
+	}
+	for(int pass=0;pass<=t.d;pass++)
+	{
+		int i=t.c+y;
+		int p=vwLine[i];
+		int len=vwLen[i];
+		while(x+n<=len)
+		{
+			int ok=1;
+			for(int k=0;k<n;k++)
+				if(vwText[p+x+k]!=pat[k])
+				{
+					ok=0;
+					break;
+				}
+			if(ok)
+			{
+				// one a cursor has already
+				int taken=(y==edY1)&&(x==edX1);
+				for(int s=0;(s<m)&&!taken;s++)
+				{
+					EdCurSpan(c,s*CU_SIZE);
+					if((cuY1==y)&&(cuX1==x)&&(cuY2==y)&&(cuX2==x+n))taken=1;
+				}
+				if(!taken)
+				{
+					if(!EdCurAdd(win,y,x+n))return;
+					e.ay=y;
+					e.ax=x;
+					e.sel=1;
+					EdCurTidy(win);
+					EdReveal(win);
+					return;
+				}
+				x=x+n;
+			}
+			else x++;
+		}
+		y++;
+		x=0;
+		if(y>=t.d)y=0;
+	}
+}
+
+// The block becomes a cursor on each of its lines, selecting that line's part of it.
+// With pad, lines that end before the block get spaces up to it, for typing. 0 if the
+// block has too many lines.
+int EdBlockToCursors(int win, int pad)
+{
+	TWin& t=tvWin[win];
+	TEdit& e=ed[win];
+	EdBlockRange(e);
+	int y1=edBY1;
+	int y2=edBY2;
+	int c1=edBC1;
+	int c2=edBC2;
+	int back=(e.bcc<e.bac);
+	int cy=e.cy;
+	if(y2-y1>ED_MAXCUR)return 0;
+	EdCurReady(win);
+	e.block=0;
+	e.sel=0;
+	e.mark=0;
+	if(pad)
+	{
+		EdNewGroup(e);
+		char sp[4100];
+		for(int y=y1;y<=y2;y++)
+		{
+			int w=EdCol(t.c+y,vwLen[t.c+y]);
+			if(w<c1)
+			{
+				int k=c1-w;
+				if(k>4000)k=4000;
+				for(int q=0;q<k;q++)
+					sp[q]=' ';
+				if(!EdInsert(win,y,vwLen[t.c+y],&sp[0],k))
+				{
+					EdShowErr();
+					break;
+				}
+			}
+		}
+		// the typing that follows goes in the same step to undo
+		e.lastKind=1;
+		edPadGroup=edGroup;
+	}
+	int* c=edCur[win];
+	int k=0;
+	for(int y=y1;y<=y2;y++)
+	{
+		int xa=EdByteAt(t.c+y,c1);
+		int xb=EdByteAt(t.c+y,c2);
+		int o=k*CU_SIZE;
+		if(y==cy)o=ED_MAXCUR*CU_SIZE;
+		c[o+CU_Y]=y;
+		c[o+CU_AY]=y;
+		c[o+CU_X]=xb;
+		c[o+CU_AX]=xa;
+		if(back)
+		{
+			c[o+CU_X]=xa;
+			c[o+CU_AX]=xb;
+		}
+		c[o+CU_SEL]=(xb>xa);
+		c[o+CU_WANT]=-1;
+		if(y!=cy)k++;
+	}
+	EdCurLoad(win,ED_MAXCUR);
+	edCurN[win]=k;
+	EdCurTidy(win);
+	return 1;
+}
+
+// A cursor at the end of each line of a selection of more than one line (the last
+// one where the selection ends), or on each line of a block.
+void EdLinesToCursors(int win)
+{
+	TWin& t=tvWin[win];
+	TEdit& e=ed[win];
+	if(!e.sel)return;
+	if(e.block)
+	{
+		if(!EdBlockToCursors(win,0))TvMessage("Editor","The block has too many lines.",0);
+		return;
+	}
+	EdSelRange(e);
+	int y1=edY1;
+	int y2=edY2;
+	int x2=edX2;
+	if(y1==y2)return;
+	if(y2-y1>ED_MAXCUR)
+	{
+		TvMessage("Editor","The selection has too many lines.",0);
+		return;
+	}
+	EdCurReady(win);
+	int* c=edCur[win];
+	int k=0;
+	for(int y=y1;y<y2;y++)
+	{
+		int o=k*CU_SIZE;
+		c[o+CU_Y]=y;
+		c[o+CU_X]=vwLen[t.c+y];
+		c[o+CU_AY]=y;
+		c[o+CU_AX]=0;
+		c[o+CU_SEL]=0;
+		c[o+CU_WANT]=-1;
+		k++;
+	}
+	edCurN[win]=k;
+	EdSetCursor(win,y2,x2);
+	EdCurTidy(win);
+	EdReveal(win);
+}
+
+// Tab and Shift+Tab on the lines of all the cursors' selections, each line once.
+void EdCurIndent(int win, int dir)
+{
+	TWin& t=tvWin[win];
+	TEdit& e=ed[win];
+	int m=edCurN[win];
+	int* c=edCur[win];
+	int pr=EdCurRank(win);
+	EdCurStore(win,m);
+	edCurN[win]=m+1;
+	EdNewGroup(e);
+	char tab[2];
+	tab[0]=9;
+	tab[1]=0;
+	int done=-1;
+	for(int r=0;r<=m;r++)
+	{
+		EdCurSpan(c,EdCurSlot(r,m,pr)*CU_SIZE);
+		int y1=cuY1;
+		int y2=cuY2;
+		if((cuX2==0)&&(y2>y1))y2--;
+		if(y1<=done)y1=done+1;
+		for(int y=y1;y<=y2;y++)
+		{
+			int i=t.c+y;
+			if(dir>0)
+			{
+				if(vwLen[i]>0)
+					if(!EdInsert(win,y,0,&tab[0],1))
+					{
+						EdShowErr();
+						break;
+					}
+			}
+			else
+			{
+				int p=vwLine[i];
+				int n=0;
+				int first=vwText[p];
+				if(first==9)n=1;
+				else
+					while(n<edTab)
+					{
+						int ch=vwText[p+n];
+						if(ch!=' ')break;
+						n++;
+					}
+				if(n>0)EdDelete(win,y,0,y,n);
+			}
+		}
+		if(y2>done)done=y2;
+	}
+	EdNewGroup(e);
+	edCurN[win]=m;
+	EdCurLoad(win,m);
+	EdCurTidy(win);
+}
+
+// Copies the cursors' selections, one line each, in the order of the text. 0 if none
+// has a selection or they are too large.
+int EdCurCopy(int win)
+{
+	TWin& t=tvWin[win];
+	TEdit& e=ed[win];
+	int m=edCurN[win];
+	int* c=edCur[win];
+	int pr=EdCurRank(win);
+	EdCurStore(win,m);
+	int any=0;
+	for(int s=0;s<=m;s++)
+		if(c[s*CU_SIZE+CU_SEL])any=1;
+	if(!any)return 0;
+	int n=0;
+	for(int r=0;r<=m;r++)
+	{
+		EdCurSpan(c,EdCurSlot(r,m,pr)*CU_SIZE);
+		int len=EdTextLen(t,cuY1,cuX1,cuY2,cuX2);
+		if(n+len+1>ED_CLIPMAX)
+		{
+			TvMessage("Copy","The selections are too large for the clipboard.",0);
+			return 0;
+		}
+		EdGetText(t,cuY1,cuX1,cuY2,cuX2,&edClip[n]);
+		n=n+len;
+		if(r<m)
+		{
+			edClip[n]=10;
+			n++;
+		}
+	}
+	edClipN=n;
+	edClipBlock=0;
+	clip_set(edClip,n);
+	return 1;
+}
+
+// Pastes at every cursor: a line each when the text has as many lines as there are
+// cursors, else all of it at each.
+void EdCurPaste(int win, char* s, int n)
+{
+	TEdit& e=ed[win];
+	int m=edCurN[win];
+	int lines=1;
+	for(int i=0;i<n;i++)
+		if(s[i]==10)lines++;
+	EdNewGroup(e);
+	if(lines==m+1)
+	{
+		int k=1;
+		edPartAt[0]=0;
+		for(int i=0;i<n;i++)
+			if(s[i]==10)
+			{
+				edPartAt[k]=i+1;
+				k++;
+			}
+		edPartAt[k]=n+1;
+		EdEach(win,OP_PART,0,s,n);
+	}
+	else EdEach(win,OP_PUT,0,s,n);
+	EdNewGroup(e);
+	EdAfterEdit(win);
+}
+
+// The keys of a window with more cursors. Returns 1 if it took the key.
+int EdCurKey(int win, int key)
+{
+	TEdit& e=ed[win];
+	int nav=(key==K_UP)||(key==K_DOWN)||(key==K_LEFT)||(key==K_RIGHT)||(key==K_HOME)||(key==K_END)||(key==K_PGUP)||(key==K_PGDN);
+	if(nav)
+	{
+		if(((evMod&MOD_SHIFT)&&(evMod&MOD_ALT))||(e.mark==2))
+		{
+			// a block is for one cursor
+			EdCurClear(win);
+			return EdNavKey(win,key);
+		}
+		EdEach(win,OP_NAV,key,"",0);
+		EdReveal(win);
+		return 1;
+	}
+	if(key==K_ESC)
+	{
+		if(e.mark)e.mark=0;
+		else EdCurClear(win);
+		return 1;
+	}
+	e.mark=0;
+	if(e.ro)
+		return (key==K_ENTER)||(key==K_TAB)||(key==K_BTAB)||(key==K_BACKSPACE)||(key==K_DEL)||((key>=32)&&(key<127));
+	char one[2];
+	one[0]=key;
+	one[1]=0;
+	if(key==K_BACKSPACE)EdEach(win,OP_BACK,0,"",0);
+	else if(key==K_DEL)EdEach(win,OP_DEL,0,"",0);
+	else if(key==K_ENTER)EdEach(win,OP_ENTER,0,"",0);
+	else if(key==K_BTAB)EdCurIndent(win,-1);
+	else if(key==K_TAB)
+	{
+		int lines=e.sel&&(e.ay!=e.cy);
+		int* c=edCur[win];
+		for(int s=0;s<edCurN[win];s++)
+			if(c[s*CU_SIZE+CU_SEL]&&(c[s*CU_SIZE+CU_AY]!=c[s*CU_SIZE+CU_Y]))lines=1;
+		if(lines)EdCurIndent(win,1);
+		else
+		{
+			one[0]=9;
+			EdEach(win,OP_TYPE,9,&one[0],1);
+		}
+	}
+	else if(evUtfN>0)EdEach(win,OP_TYPE,0,&evUtf[0],evUtfN);
+	else if((key>=32)&&(key<127))EdEach(win,OP_TYPE,key,&one[0],1);
+	else return 0;
+	EdAfterEdit(win);
+	return 1;
+}
+
 int ViewerKey(int win, int key)
 {
 	TEdit& e=ed[win];
+	if((key==K_INS)&&(evMod==0))
+	{
+		// insert or overwrite, for all editor windows
+		edOver=1-edOver;
+		return 1;
+	}
+	if(((key==K_UP)||(key==K_DOWN))&&((evMod&(MOD_CTRL|MOD_ALT|MOD_SHIFT))==(MOD_CTRL|MOD_ALT)))
+	{
+		if(key==K_UP)EdCurAddLine(win,-1);
+		else EdCurAddLine(win,1);
+		return 1;
+	}
+	if(edCurN[win]>0)return EdCurKey(win,key);
+	// typing on a block types on each of its lines
+	if(e.sel&&e.block&&!e.ro)
+	{
+		int typing=(evUtfN>0)||((key>=32)&&(key<127));
+		if(typing||(key==K_BACKSPACE)||(key==K_DEL))
+			if(EdBlockToCursors(win,typing))return EdCurKey(win,key);
+	}
 	if(EdNavKey(win,key))return 1;
 	if(key==K_ESC)
 		if(e.mark)
@@ -3337,8 +4353,16 @@ int ViewerMouse(int win, int ev, int x, int y)
 			if(h==4)t.a++;
 			ViewerClamp(t);
 		}
+		else if((x>=1)&&(x<t.w-1)&&(y>=1)&&(y<t.h-1)&&(evMod&(MOD_CTRL|MOD_ALT)))
+		{
+			// Ctrl+click adds a cursor, or takes one away; Alt+click too, for terminals
+			// that keep Ctrl+click (xterm's menu)
+			edClickX=-1;
+			EdCurClick(win,x,y);
+		}
 		else if((x>=1)&&(x<t.w-1)&&(y>=1)&&(y<t.h-1))
 		{
+			EdCurClear(win);
 			float now=Time();
 			int twice=(x==edClickX)&&(y==edClickY)&&(now-edClickTime<0.4);
 			edClickX=x;
@@ -3391,6 +4415,11 @@ int EdPaste(int win, char* s, int n)
 		TvMessage("Paste","The pasted text is too large.",0);
 		return 1;
 	}
+	if(edCurN[win]>0)
+	{
+		EdCurPaste(win,s,n);
+		return 1;
+	}
 	EdNewGroup(e);
 	if(!EdPutText(win,s,n))EdShowErr();
 	EdNewGroup(e);
@@ -3406,11 +4435,50 @@ int EdCommand(int cmd)
 		EdNewFile("");
 		return 1;
 	}
-	if((cmd<CM_SAVE)||(cmd>CM_MARKBLK))return 0;
+	if((cmd<CM_SAVE)||(cmd>CM_CURSLINES))return 0;
 	int win=TvTop();
 	if(win<0)return 1;
 	if(tvWin[win].type!=W_VIEW)return 1;
 	TEdit& e=ed[win];
+	if(cmd==CM_ADDNEXT)
+	{
+		e.mark=0;
+		EdAddNext(win);
+		return 1;
+	}
+	if(cmd==CM_CURSLINES)
+	{
+		e.mark=0;
+		EdLinesToCursors(win);
+		return 1;
+	}
+	if(edCurN[win]>0)
+	{
+		// copy, cut and paste work at all the cursors, the rest at the one
+		if(cmd==CM_COPY)
+		{
+			EdCurCopy(win);
+			return 1;
+		}
+		if(((cmd==CM_CUT)||(cmd==CM_PASTE))&&!e.ro)
+		{
+			e.mark=0;
+			if(cmd==CM_CUT)
+			{
+				if(EdCurCopy(win))
+				{
+					EdNewGroup(e);
+					EdEach(win,OP_DELSEL,0,"",0);
+					EdNewGroup(e);
+					EdAfterEdit(win);
+				}
+			}
+			else if(EdClipFetch())
+				if(edClipN>0)EdCurPaste(win,edClip,edClipN);
+			return 1;
+		}
+		if((cmd!=CM_SAVE)&&(cmd!=CM_SAVEAS))EdCurClear(win);
+	}
 	if((cmd==CM_MARKSEL)||(cmd==CM_MARKBLK))
 	{
 		int want=1;
@@ -3535,7 +4603,11 @@ void EdInit()
 	edFind[0]=0;
 	edRepl[0]=0;
 	for(int i=0;i<TV_MAXWIN;i++)
+	{
 		edHasLog[i]=0;
+		edCurHas[i]=0;
+		edCurN[i]=0;
+	}
 	HlInit();
 }
 

@@ -9,6 +9,8 @@
 //   (cd ../tui && ./build_so.sh)       once, builds the terminal and file library
 //   ./build_so.sh                       once, builds the picture decoder img_dl.so
 //   Scinc t2fc.cpp [left [right]]       from this folder, in a terminal
+//   Scinc -js t2fc.cpp                  writes t2fc.cpp.js, to run in a terminal as
+//   node t2fc.cpp.js [left [right]]     (no pictures or archives), and t2fc.cpp.html
 //
 // t2fc_gfx.cpp, t2fc_raster.cpp and t2fc_small.cpp draw the same desktop in a graphic
 // window (stroke font, 9x16 and 6x12 bitmap fonts); t2fc_gl.cpp and t2fc_gl_small.cpp
@@ -7321,8 +7323,26 @@ void OpenHelp()
 		"                       again, for terminals that keep\n"
 		"                       Shift+Up and the like for themselves\n"
 		"  Text selected within a line is lit where else it occurs.\n"
+		"  Ctrl+click           add a cursor, or remove one (Alt+click\n"
+		"                       where the terminal keeps Ctrl+click\n"
+		"                       for itself, as xterm)\n"
+		"  Ctrl+Alt+Up, Down    add one on the line above, below\n"
+		"  Ctrl+D               select the word, then add a cursor\n"
+		"                       at its next occurrence\n"
+		"  Edit > Cursors on lines  one at the end of each selected\n"
+		"                       line, or on each line of a block\n"
+		"  Typing, Backspace or Delete on a block works on each of\n"
+		"  its lines. Arrows, typing, Enter, Tab and copy, cut and\n"
+		"  paste act at every cursor; a copy has a line for each,\n"
+		"  and a paste with as many lines as cursors gives each its\n"
+		"  own. Esc or a click leaves one cursor. The others blink.\n"
 		"  Ctrl+F, Ctrl+L       find, find next; Ctrl+R replace\n"
 		"  Ctrl+G               go to a line\n"
+		"  Ins                  insert or overwrite: the cursors are\n"
+		"                       underlines when inserting and blocks\n"
+		"                       when overwriting (on the Linux console,\n"
+		"                       or TV_UNDERLINE=0, the frame shows I or\n"
+		"                       O instead)\n"
 		"  Ctrl+W, Esc Esc      close\n"
 		"  Options > Edit and view: line numbers, word wrap, the tab\n"
 		"  size, and marks for tabs, spaces and line ends\n"
@@ -7417,10 +7437,11 @@ int TvAppKey(int win, int key)
 			return 1;
 		}
 	}
-	// an edit window closes with Esc pressed twice, asking about unsaved changes
+	// an edit window closes with Esc pressed twice, asking about unsaved changes (a
+	// first Esc leaves one cursor, or stops selecting with F3)
 	if(type==W_VIEW)
 	{
-		if((key==K_ESC)&&!ed[win].mark)
+		if((key==K_ESC)&&!ed[win].mark&&(edCurN[win]==0))
 		{
 			int now=term_ms();
 			if((fcEscWin==win)&&(now-fcEscMs<600))
@@ -8021,6 +8042,8 @@ void FcKeys()
 	TvKeyCmd(W_VIEW,CM_REPLACE,"Replace",18,0,0);
 	TvKeyCmd(W_VIEW,CM_GOTO,"Go to line",7,0,0);
 	TvKeyCmd(W_VIEW,CM_MATCH,"Matching bracket",2,0,0);
+	TvKeyCmd(W_VIEW,CM_ADDNEXT,"Add the next occurrence",4,0,0);
+	TvKeyCmd(W_VIEW,CM_CURSLINES,"Cursors on lines",0,0,0);
 	TvKeyCmd(ST_VIEWER,CM_CLOSE,"Close",K_F3,0,0);
 	TvKeyCmd(ST_VIEWER,CM_VIEWEDIT,"Edit",K_F4,0,0);
 
@@ -8160,6 +8183,8 @@ int main(int argc, pchar* argv)
 	TvMenuItem("Select ~a~ll","",CM_SELALL,0);
 	TvMenuItem("Start/stop selectin~g~","",CM_MARKSEL,0);
 	TvMenuItem("Select a ~b~lock","",CM_MARKBLK,0);
+	TvMenuItem("A~d~d next occurrence","",CM_ADDNEXT,0);
+	TvMenuItem("Cursors on ~l~ines","",CM_CURSLINES,0);
 	TvMenuLine();
 	TvMenuItem("~F~ind...","",CM_FIND,0);
 	TvMenuItem("Find ~n~ext","",CM_FINDNEXT,0);

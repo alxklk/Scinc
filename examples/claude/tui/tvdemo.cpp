@@ -6,6 +6,7 @@
 //
 //   ./build_so.sh                  once, builds the terminal input library
 //   Scinc tvdemo.cpp [file]        from this folder
+//   Scinc -js tvdemo.cpp           writes tvdemo.cpp.html, to run in a browser
 //
 // tvdemo_gfx.cpp builds the same desktop drawn in a graphic window (tvgfx.h) with the
 // stroke font, tvdemo_raster.cpp and tvdemo_small.cpp with the interpreter's quicker
@@ -1379,6 +1380,25 @@ void OpenHelp()
 		"  Ctrl+Home, Ctrl+End      start, end of the file\n"
 		"  Tab, Shift+Tab           indent, unindent the selected lines\n"
 		"  Ctrl+B                   go to the matching bracket\n"
+		"  Ins                      insert or overwrite: the cursors\n"
+		"                           are underlines when inserting and\n"
+		"                           blocks when overwriting (on the\n"
+		"                           Linux console, or TV_UNDERLINE=0,\n"
+		"                           the frame shows I or O instead)\n"
+		"More cursors\n"
+		"  Ctrl+click               add a cursor, or remove one (Alt+\n"
+		"                           click where the terminal keeps\n"
+		"                           Ctrl+click for itself, as xterm)\n"
+		"  Ctrl+Alt+Up, Down        add one on the line above, below\n"
+		"  Ctrl+D                   select the word, then add a cursor\n"
+		"                           at its next occurrence\n"
+		"  Edit > Cursors on lines  one at the end of each selected\n"
+		"                           line, or on each line of a block\n"
+		"  Typing, Backspace or Delete on a block works on each of\n"
+		"  its lines. Arrows, typing, Enter, Tab and copy, cut and\n"
+		"  paste act at every cursor; a copy has a line for each, and\n"
+		"  a paste with as many lines as cursors gives each its own.\n"
+		"  Esc or a click leaves one cursor. The others blink.\n"
 		"  Brackets next to the cursor show their partner, or red if\n"
 		"  it has none. In C, Enter after { indents one more level and\n"
 		"  } on an empty line takes a level away.\n"
@@ -1891,6 +1911,8 @@ int main(int argc, pchar* argv)
 	TvMenuItem("~P~aste","Ctrl+V",CM_PASTE,22);
 	TvMenuLine();
 	TvMenuItem("Select ~a~ll","Ctrl+A",CM_SELALL,1);
+	TvMenuItem("Add ~n~ext occurrence","Ctrl+D",CM_ADDNEXT,4);
+	TvMenuItem("Cursors on ~l~ines","",CM_CURSLINES,0);
 	TvMenuAdd("~S~earch");
 	TvMenuItem("~F~ind...","Ctrl+F",CM_FIND,6);
 	TvMenuItem("Find ~n~ext","Ctrl+L",CM_FINDNEXT,12);

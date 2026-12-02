@@ -11,6 +11,9 @@
 // Pixel buffers are int* of 0xAARRGGBB (same layout as Graph::BitBlt).
 //
 // Build the library first: ./build_so.sh
+//
+// With 'Scinc -js' the functions come from scgl_dl.js instead (OpenGL 1.x
+// and GLSL 1.20 on WebGL 2, in the page); no .so is needed for that.
 
 #ifndef SCGL_H
 #define SCGL_H
