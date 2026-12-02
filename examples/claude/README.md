@@ -62,6 +62,30 @@ says what each shows.
 | `multicursor.cpp` | More cursors in `tui/tvedit.h` without a terminal: adding them (Ctrl+Alt+Down, Ctrl+click, Ctrl+D, Cursors on lines, typing on a block), typing, Backspace, Delete, Enter, Tab, Shift+Tab, cursor keys and paste at each, joining cursors that meet, one undo for an edit at all of them, and overwrite mode (Ins); the VM, Node and the page print the same |
 | `term_emu_js.cpp` | The terminal emulator of `tui/term_dl.js` against a real terminal: escape sequences move the cursor (moves, tabs, wrapping, scrolling regions, UTF-8, SGR) and the terminal is asked where it is (CSI 6n) and what it is (DA1); the VM in xterm and the page print the same lines |
 
+### Opening the pages: `../html_server.py`
+
+`examples/html_server.py` serves the examples to a browser, on this machine or
+another one:
+
+    cd examples && python3 html_server.py . 8000 0.0.0.0 8443
+
+(arguments: folder, port, address — `0.0.0.0` takes connections from other
+machines, the default `127.0.0.1` only from this one — and an https port; all
+are optional).
+
+- It serves only `.html` pages and `.cpp` programs; folder listings show only
+  them and the folders that have them inside.
+- A `.cpp` is compiled with `Scinc -js` on each request, so the page is
+  always up to date; if it does not compile, the compiler's messages are shown.
+  The compiling happens in a temporary copy of the folder made of symlinks,
+  so nothing is written into the examples.
+- With the https port, the same pages are served at `https://<address>:8443/`
+  too. Browsers give a page the camera and the microphone only over https or
+  from localhost. The certificate is self-signed (the browser asks once to
+  accept it) and made on the first start as `html_server.crt` and
+  `html_server.key` next to the script; git ignores both and the server does
+  not serve them.
+
 ## sectorly/ — a small vector editor (intrinsic `graphics.h` + `../../ws.h`)
 
 Pictures are built on a 64×64 grid from two primitives, each a directed stroke
