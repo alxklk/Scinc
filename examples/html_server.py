@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 # Serves the .html pages under a folder, and the .cpp programs compiled to pages
 # with Scinc -js on each request (or the compiler's messages if that fails).
 # Nothing else. Directory listings show only those and the folders that have
