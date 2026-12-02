@@ -10,3 +10,6 @@ cmake-build-*
 *.cpp.js
 *.cpp.html
 code.js
+# html_server.py https certificate (made on first start)
+html_server.crt
+html_server.key
