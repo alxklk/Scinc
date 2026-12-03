@@ -61,13 +61,14 @@ says what each shows.
 | `argv_js.cpp` | `main`'s `argc` and `argv` with the VM, under Node (`node argv_js.cpp.js a b`) and in a page (`argv_js.cpp.html?a&b`) |
 | `multicursor.cpp` | More cursors in `tui/tvedit.h` without a terminal: adding them (Ctrl+Alt+Down, Ctrl+click, Ctrl+D, Cursors on lines, typing on a block), typing, Backspace, Delete, Enter, Tab, Shift+Tab, cursor keys and paste at each, joining cursors that meet, one undo for an edit at all of them, and overwrite mode (Ins); the VM, Node and the page print the same |
 | `term_emu_js.cpp` | The terminal emulator of `tui/term_dl.js` against a real terminal: escape sequences move the cursor (moves, tabs, wrapping, scrolling regions, UTF-8, SGR) and the terminal is asked where it is (CSI 6n) and what it is (DA1); the VM in xterm and the page print the same lines |
+| `checkers_rules.cpp` | The rules of `checkers/checkers.h`: perft counts from the start (English compared with the published ones, Eastern European printed) and positions for what differs between the two rule sets (a man crowned mid-capture, men capturing backwards, flying kings and where they must land, a captured piece blocking until the move ends), and giveaway (the computer giving its last man away; a blocked side scored as winning); the VM and Node print the same |
 
 ### Opening the pages: `../html_server.py`
 
 `examples/html_server.py` serves the examples to a browser, on this machine or
 another one:
 
-    cd examples && python3 html_server.py . 8000 0.0.0.0 8443
+    cd examples && ./html_server.py . 8000 0.0.0.0 8443
 
 (arguments: folder, port, address — `0.0.0.0` takes connections from other
 machines, the default `127.0.0.1` only from this one — and an https port; all
@@ -85,6 +86,13 @@ are optional).
   accept it) and made on the first start as `html_server.crt` and
   `html_server.key` next to the script; git ignores both and the server does
   not serve them.
+
+## checkers/ — checkers against the computer (intrinsic `graphics.h` + `../../ws.h`)
+
+| File | What it does |
+|------|--------------|
+| `checkers.cpp` | Checkers on an 8×8 board with Eastern European or English rules, chosen in the side panel. Each side is a human or the computer, so it plays human against computer, two humans, or computer against computer. A game starts with Start game; before that the settings change freely. During a game, changing a setting or pressing New game opens a dialog (End game / Keep playing) that pauses the game, and ending it goes back to setup. Click a piece, then where it goes; for captures that end on the same square by different routes, click the squares along the way. The panel has New game, Undo (takes back your last move and the computer's reply), the rules, who plays each side, the level (Easy, Medium, Hard), Flip board, and the move list (Eastern European `c3-d4`, `c3:e5:g3`; English square numbers `11-15`, `15x24`, which are drawn in the dark squares). The game ends when the side to move has no move, or in a draw on the third repetition or after 25 moves by each side with no capture and no man moved. **Giveaway** (a button; with either rules, and the title changes to GIVEAWAY): the same moves and compulsory captures, but the side that has no pieces left or is blocked wins. Keys: N new game, U or Backspace undo, F flip, Esc or right click drops the selection. `-x2` opens a window twice as big. Runs as a page too (`Scinc -js checkers.cpp`) |
+| `checkers.h` | The rules and the computer, without drawing: move generation (compulsory captures followed to the end, Eastern European flying kings that must land where they can capture again, a man crowned mid-capture going on as a king in Eastern European rules and stopping in English) and a negamax alpha-beta search that follows captures to the end. Giveaway has its own evaluation, in which a side's pieces (kings more) and its remaining moves count against it. Easy searches 2 plies with noise, Medium 6, Hard deepens for up to 2 s (7 or 8 plies from the start). Tested by `tests/checkers_rules.cpp` |
 
 ## sectorly/ — a small vector editor (intrinsic `graphics.h` + `../../ws.h`)
 
