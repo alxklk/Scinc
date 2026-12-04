@@ -227,6 +227,8 @@ int SetEventCallback(int(*func)(SScincEvent));
 void Poll();
 int GetScincEvent(SScincEvent&);
 void GetMouseState(int&,int&,int&);
+int SetMouseCapture(int);
+int GetMouseMotion(int&,int&);
 int GetKeyEvent(int&,int&);
 int CountKeyEvents();
 int KeyPressed(int);

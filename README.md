@@ -178,6 +178,8 @@ inline float cos(float);
 inline float sqrt(float);
 // User interaction
 inline void GetMouseState(int&,int&,int&);
+inline int SetMouseCapture(int);    // 1: hide the pointer, keep it in the window; returns 1 if captured
+inline int GetMouseMotion(int&,int&); // the movement since the last call, in screen pixels; returns 1 while captured
 inline int GetKeyEvent(int&,int&);
 inline int KeyPressed(int);
 // sound
