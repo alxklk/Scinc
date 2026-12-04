@@ -248,6 +248,7 @@ void DrawHelp(){
     stext("F7  tape play/stop    F8  rewind tape",x,y,c); y+=12;
     stext("F9  turbo             F10 joystick type",x,y,c); y+=12;
     stext("F11 instant loading   F12 sound on/off",x,y,c); y+=12;
+    stext("Shift+F12 flicker mixing: auto/on/off",x,y,c); y+=12;
     stext("Ins virtual keyboard window",x,y,c); y+=18;
     stext("Scinc zx.cpp [-48|-128] [-s N] [file]",x,y,c); y+=12;
     stext("files: .tap .tzx .sna .z80 .scr .zip",x,y,c); y+=12;
@@ -283,10 +284,91 @@ void FullReset(){
 }
 
 // runs one frame; render: draw the lines into scr; audio: make the sound
+// ---- flicker mixing ---------------------------------------------------------
+// Demos (and a few games) alternate two pictures every frame: on a CRT at
+// 50 Hz the eye mixes them into colours the Spectrum doesn't have. Shown
+// frame by frame on an LCD at 60 Hz they only flicker, so while the display
+// memory alternates, each frame is shown mixed with the one before (as
+// Unreal Speccy's "noflic"). Shift+F12: automatic / always / never.
+int mixMode=0;            // 0 automatic, 1 always, 2 never
+int mixAuto=0;
+int mixBits=0;            // the last 30 frames: bit 0 = this one alternated
+int mixHist[3072];        // the sampled bytes one and two frames ago
+int mixBank1=5;
+int mixBank2=5;
+int* prevScr;             // the frame before the one in scr
+int* mixScr;              // the two mixed (both allocated by MixInit)
+int prevFresh=0;          // 1: prevScr already holds scr (ShowScreen keeps it)
+
+void MixInit(){
+    prevScr=(int*)malloc(SW*SH*4);
+    mixScr=(int*)malloc(SW*SH*4);
+    for(int i=0;i<SW*SH;i++){ prevScr[i]=0xff000000; mixScr[i]=0xff000000; }
+    for(int i=0;i<3072;i++) mixHist[i]=0;
+}
+
+int MixOn(){
+    if(mixMode==1) return 1;
+    if(mixMode==2) return 0;
+    return mixAuto;
+}
+
+// once a frame: is the screen much closer to the frame two back than to
+// the last one? Flicker effects are, even while they animate (a new pair of
+// pictures every few frames); moving sprites and scrolling are not. Looks at
+// the attributes, every 8th pixel byte and the screen bank shown (128K demos
+// flip between banks 5 and 7).
+void MixDetect(){
+    int bs=scrBank*16384;
+    int diff1=0;              // bytes unlike the last frame
+    int diff2=0;              // bytes unlike the frame before it
+    for(int i=0;i<1536;i++){
+        int a=i*8;                       // every 8th pixel byte, then
+        if(i>=768) a=6144+(i-768);       // all 768 attributes
+        int c=mem[bs+a];
+        int h1=mixHist[i];
+        int h2=mixHist[1536+i];
+        if(c!=h1) diff1++;
+        if(c!=h2) diff2++;
+        mixHist[1536+i]=h1;
+        mixHist[i]=c;
+    }
+    int flip=0;
+    if(scrBank!=mixBank1) if(scrBank==mixBank2) flip=1;
+    mixBank2=mixBank1; mixBank1=scrBank;
+    int isAlt=0;
+    if(diff1>=16) if(diff2*2<diff1) isAlt=1;
+    if(flip!=0) isAlt=1;
+    mixBits=((mixBits<<1)|isAlt)&0x3fffffff;
+    // on when 6 of the last 16 frames alternated (effects that animate
+    // alternate in runs of a few frames); off after 30 frames without any
+    int n=0;
+    for(int k=0;k<16;k++) n+=(mixBits>>k)&1;
+    if(n>=6) mixAuto=1;
+    if(mixBits==0) mixAuto=0;
+}
+
+// draws the picture: scr, or scr mixed with the frame before
+void ShowScreen(){
+    if(MixOn()==0){ prevFresh=0; g.BitBlt(scr,SW,SH,0,0); return; }
+    // keeps the frame for the next mix as it goes: no copy before the next
+    // frame (unless turbo runs several frames before the next picture)
+    for(int i=0;i<81920;i++){
+        int c=scr[i];
+        int p=prevScr[i];
+        if(c==p) mixScr[i]=c;
+        else { mixScr[i]=(((c>>1)&0x7f7f7f7f)+((p>>1)&0x7f7f7f7f))|0xff000000; prevScr[i]=c; }
+    }
+    prevFresh=1;
+    g.BitBlt(mixScr,SW,SH,0,0);
+}
+
 void RunFrame(int audio, int render){
     BuildKeys();
     intEnd=intLen;
     bIdx=0; bCol=bStart;
+    if(render!=0) if(MixOn()!=0) if(prevFresh==0) for(int i=0;i<81920;i++) prevScr[i]=scr[i];
+    if(render!=0) prevFresh=0;
     if(render!=0){
         for(int y=0;y<SH;y++){
             int tl=paperT+(y-32)*lineT;
@@ -295,6 +377,7 @@ void RunFrame(int audio, int render){
         }
     }
     Z80Run(frameT);
+    MixDetect();
     TapeUpdate();
     AudioFrame(audio);
     zT=zT-frameT;
@@ -533,6 +616,13 @@ void FKey(int f){
         char m[96]; snprintf(m,96,"joystick: %s",joyName[joyMode]); Osd(m);
     }
     if(f==11){ flashLoad=1-flashLoad; if(flashLoad!=0) Osd("instant tape loading on"); else Osd("instant tape loading off: real speed"); }
+    if(f==12) if(shiftDown!=0){
+        mixMode=(mixMode+1)%3;
+        if(mixMode==0) Osd("flicker mixing: automatic");
+        if(mixMode==1) Osd("flicker mixing: always");
+        if(mixMode==2) Osd("flicker mixing: never");
+        return;
+    }
     if(f==12){ soundOn=1-soundOn; if(soundOn!=0) Osd("sound on"); else Osd("sound off"); }
 }
 
@@ -667,6 +757,7 @@ int main(int argc, pchar* argv){
     InitScreen();
     InitKeys();
     InitKbd();
+    MixInit();
     // ws.h's own handler takes closing any window as a request to quit;
     // the same here, but only for the main window (closing the keyboard
     // window closes just that)
@@ -704,6 +795,7 @@ int main(int argc, pchar* argv){
     if(typeArg>0) typeAt=120;
     float benchT=Time();
     int benchF=0;
+    int pictures=0;           // Present calls since the last -b line
     while(quit==0){
         Poll();
         HandleEvents();
@@ -732,32 +824,53 @@ int main(int argc, pchar* argv){
                 int last=0;
                 if(Time()-t0>0.015) last=1;
                 if(n>=199) last=1;
-                RunFrame(0,last);
+                RunFrame(0,last|MixOn());      // mixing needs the frame before too
                 n++;
                 if(last!=0) break;
                 if(autoType>0){ autoType++; int w=90; if(model==0) w=110; if(autoType>w) break; }
             }
             next=Time();
         } else {
+#ifdef __JS__
+            // A page shows a picture at each screen refresh (Present waits
+            // for it: 60 Hz, not 50) and wakes from Wait late, so one frame
+            // per picture falls behind. Each picture runs the frames that are
+            // due instead, up to 3: by the sound queue, or by the clock when
+            // there is no sound. Nothing waits below. 100 ms of sound are kept
+            // queued, not 50: when the page's queue runs dry, the next sound
+            // starts 30 ms later, and those gaps made the page run at 85%.
+            int runs=0;
+            while(runs<3){
+                if(soundOn!=0){ if(snd.snd_bufhealth()>=4800) break; }
+                else if(Time()<next) break;
+                RunFrame(soundOn,1);
+                next=next+frameT/cpuHz;
+                runs++;
+            }
+            if(Time()-next>0.1) next=Time();
+#else
             RunFrame(soundOn,1);
+#endif
         }
         DrawKbd();
-        g.BitBlt(scr,SW,SH,0,0);
+        ShowScreen();
         DrawOverlay();
         Present();
+        pictures++;
         if(typeAt>0) if(frameNo>=typeAt){ TypeText(argv[typeArg]); typeAt=0; printf("typed, queue %d..%d\n",injHead,injTail); }
         // -b: emulation speed, every 250 frames (with -f: as fast as it goes)
         if(bench!=0) if(frameNo-benchF>=250){
             float now=Time();
             float fps=(frameNo-benchF)/(now-benchT);
-            printf("frame %d: %.0f frames/s = %.1fx real time\n",frameNo,fps,fps*frameT/cpuHz);
-            benchT=now; benchF=frameNo;
+            printf("frame %d: %.0f frames/s = %.1fx real time, %.0f pictures/s\n",frameNo,fps,fps*frameT/cpuHz,pictures/(now-benchT));
+            benchT=now; benchF=frameNo; pictures=0;
         }
         if(shotAt>0) if(frameNo>=shotAt){
             g.WriteImage(shotName,"png","");
             printf("frame %d: wrote %s\n",frameNo,shotName);
             return 0;
         }
+#ifndef __JS__
         if(fast==0){
             if(soundOn!=0){
                 // the sound card sets the pace: keep about 50 ms queued
@@ -775,6 +888,7 @@ int main(int argc, pchar* argv){
                 if(d>0.0) Wait(d); else if(d<-0.1) next=Time();
             }
         }
+#endif
     }
     return 0;
 }

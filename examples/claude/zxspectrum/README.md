@@ -74,9 +74,22 @@ for example, work only that way.
 | F10 | joystick type |
 | F11 | instant tape loading on / off |
 | F12 | sound on / off |
+| Shift+F12 | flicker mixing: automatic / always / never |
 | Insert | the virtual keyboard window (also `-k` at start) |
 
 `SAVE` in BASIC appends to `zxsaved.tap`.
+
+## Flicker mixing
+
+Many demos get colours the Spectrum doesn't have by alternating two
+pictures on every frame: on a CRT at 50 Hz the eye mixes them. An LCD at
+60 Hz only shows the flicker, so while the screen alternates, each frame is
+shown mixed with the one before, as Unreal Speccy's "noflic" filter does.
+It switches on by itself when most of the screen is closer to the frame two
+back than to the last one (flicker effects are, even while they animate;
+moving sprites and scrolling are not), and off after 30 frames without
+flicker, so games are shown as they are. Shift+F12 sets it to always,
+never, or back to automatic. Mixing takes about 3 ms a frame.
 
 ## Virtual keyboard
 
@@ -159,4 +172,9 @@ then:
 (`|` = cursor down), `-S N` save a PNG after frame N and quit, `-o file`
 its name (default `zxshot.png`), `-w file` write the sound as raw stereo
 doubles, `-b` print the emulation speed every 250 frames (with `-f`: how
-fast it can go).
+fast it can go) and how many pictures a second are shown.
+
+In a page, the browser shows a picture at each screen refresh (usually
+60 Hz), so each picture runs the Spectrum frames that are due, up to three,
+paced by the sound queue (100 ms of sound are kept queued) or, without
+sound, by the clock.
