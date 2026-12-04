@@ -1,0 +1,162 @@
+# ZX Spectrum 48K / 128K emulator
+
+A ZX Spectrum emulator written in Scinc: Z80 CPU, ULA screen and border,
+keyboard, beeper, the 128K's memory paging and AY-3-8912 sound chip, tapes
+and snapshots.
+
+    Scinc zx.cpp [-48|-128] [-s scale] [-nofast] [file or URL]
+
+Build the two helper libraries once (they handle dropping, pasting and
+downloading; see below):
+
+    ../drop/build_so.sh; ../net/build_so.sh
+
+`zx-nodrop.cpp` is the same emulator without them, for systems where they
+aren't built or can't be (Windows, Mac).
+
+Run it from this folder (the ROMs are read from `roms/`). The default model
+is the 128K; `-48` starts a 48K. `-s 3` makes the window 3x (default 2x).
+
+**Files:** `.tap` and `.tzx` tapes are inserted and loaded at once
+(`LOAD ""` is typed for you, or Enter is pressed on the 128K's Tape Loader
+menu). `.sna` and `.z80` snapshots (48K and 128K) and `.scr` screens are
+loaded directly, and so is the first of these in a `.zip`. A file whose
+name doesn't say what it is is recognised by its contents.
+`tapes/demo48.tap` is a small demo made from `tapes/demo48.bas`.
+
+## Dropping, pasting and downloading
+
+Natively (Linux, X11) and in the page (`zx.cpp` from `../../html_server.py`):
+
+- Drop a file on the window: a tape, snapshot, screen or `.zip`.
+- Drop a link, or paste one with Ctrl+V (or Shift+Insert): the file is
+  downloaded and opened, zips included.
+- Paste any other text and it is typed in, a BASIC listing for example.
+  This works in 128 BASIC; the 48K editor wants keyword keys.
+- A URL works in the F4 prompt and on the command line too:
+  `Scinc zx.cpp https://.../Game.tzx.zip`.
+- In the page, F4 opens the browser's file picker. A dropped file arrives as
+  its bytes; a page can't open paths.
+
+Without the libraries built, `zx.cpp` stops at compile time with "Could not
+load dynamic lib"; run `zx-nodrop.cpp` then. See `../drop/README.md` for
+how dropping works natively.
+
+A page can download only from sites that allow it (CORS). When a download
+fails, the page tries again through its own server: `html_server.py`
+fetches public addresses for it at `/fetch`. Links to worldofspectrum.net,
+for example, work only that way.
+
+## Keys
+
+| PC | Spectrum |
+|----|----------|
+| letters, digits, Space, Enter | the same keys |
+| Shift | CAPS SHIFT |
+| Ctrl | SYMBOL SHIFT |
+| Backspace | DELETE (CAPS SHIFT + 0) |
+| Tab | extended mode (CAPS SHIFT + SYMBOL SHIFT) |
+| Esc | BREAK (CAPS SHIFT + Space) |
+| `" , . ; : + - * / = < > ( ) ? ! @ # $ % & ' _ ^` | typed with SYMBOL SHIFT for you |
+| arrows, Alt | joystick: cursor keys (default), Kempston, Sinclair or QAOP (F10) |
+
+| Key | Does |
+|-----|------|
+| F1 | help |
+| F2 | save a snapshot (`zxsnapN.sna`) |
+| F3 | load the last snapshot saved |
+| F4 | open a file: type its path or a URL, Enter; in the page: the file picker |
+| F5 | reset |
+| F6 | switch between 48K and 128K (resets) |
+| F7 | tape play / stop |
+| F8 | rewind the tape |
+| F9 | turbo (runs as fast as it can, no sound) |
+| F10 | joystick type |
+| F11 | instant tape loading on / off |
+| F12 | sound on / off |
+| Insert | the virtual keyboard window (also `-k` at start) |
+
+`SAVE` in BASIC appends to `zxsaved.tap`.
+
+## Virtual keyboard
+
+Insert (or `-k` on the command line) opens a second window with the 48K
+keyboard and all its legends: the keywords, the SYMBOL SHIFT symbols in
+red on the key, extended mode in green above and red below. In a page it
+appears under the screen.
+
+- Left button: the key is held while the button is down.
+- CAPS SHIFT and SYMBOL SHIFT: a click latches them for the next key
+  (blue); click again to let go.
+- Right button: locks any key down until it is right-clicked again (red),
+  for holding keys in games.
+
+Keys pressed in any way (PC keyboard, joystick, typed text) light up.
+Closing the window, or Insert again, puts it away.
+
+## Tapes
+
+Standard ROM blocks are loaded instantly by a trap in the ROM's LD-BYTES
+routine, as FUSE does. Anything else (turbo blocks, custom loaders,
+protection schemes) plays into the EAR bit in real time from a pulse list,
+and the emulator runs as fast as it can until the tape stops. `-nofast` (or
+F11) plays every tape in real time, with the loading stripes and sounds.
+TZX blocks 10-15, 20-2B and the information blocks are supported; 18 and 19
+are skipped.
+
+## Accuracy
+
+- The Z80 core passes all 1356 tests of the FUSE Z80 test suite: every
+  documented and undocumented instruction, flags including bits 3 and 5,
+  MEMPTR, Q (for SCF/CCF), R, T-states, and the T-state of every memory
+  and port access (the contention events the suite records).
+- Memory and I/O contention: every access is timed where it happens on
+  the bus and delayed while the ULA reads the screen (4000-7FFF, and the
+  odd RAM banks at C000 on the 128K). Loaders and effects that count
+  cycles (Speedlock, border stripes, multicolour timing) see the real
+  timing.
+- Frame and scanline timing of both models, interrupt length, IM 0/1/2,
+  floating bus, border changes drawn at their exact T-state.
+- The 128K's RS232 port reads as ready with nothing plugged in, as in FUSE,
+  so 48K programs that print to the printer channel do not hang in 128
+  mode.
+- The paper area of a line is drawn after the CPU passed it, so attribute
+  changes in the middle of a line (multicolour) show per line.
+- **Not emulated:** the +2A/+3, Beta disk, Interface 1, the ZX Printer.
+
+On this machine a busy 128K BASIC program runs at about 5x real time
+(about 4 ms per 20 ms frame).
+
+## Files
+
+| File | What it is |
+|------|------------|
+| `zx.cpp` | the emulator: window, keyboard, main loop, menus |
+| `zxmachine.h` | memory, paging, ULA (screen, border, ports) |
+| `zxsound.h` | beeper and AY, mixed to 48 kHz stereo |
+| `zxtape.h` | TAP / TZX, real-time tape, load and save traps |
+| `zxsnap.h` | SNA / Z80 / SCR loading, SNA saving |
+| `zxkeys.h` | the virtual keyboard window |
+| `zxzip.h` | reading a file out of a `.zip` (inflate, in Scinc) |
+| `zx-nodrop.cpp` | `zx.cpp` without dropping, pasting and downloads (no libraries needed) |
+| `z80.h` | the Z80 core, generated by `gen_z80.py` (do not edit) |
+| `gen_z80.py` | `python3 gen_z80.py > z80.h` |
+| `z80test.cpp` | runs the FUSE Z80 tests: see below |
+| `fuse_tests.py` | converts FUSE's `tests.in`/`tests.expected` |
+| `mktap.py` | BASIC listing to `.tap` / `.tzx` |
+| `roms/` | the Amstrad ROMs (see `roms/README.md`) |
+
+To run the CPU tests, get the FUSE source (for example
+`fuse-emulator_1.6.0+dfsg1.orig.tar.xz` from the Debian/Ubuntu archive),
+then:
+
+    python3 fuse_tests.py fuse-emulator-1.6.0+dfsg1/z80/tests > z80tests.txt
+    Scinc z80test.cpp z80tests.txt
+
+## Test options
+
+`-q` no sound, `-f` start in turbo, `-t "text"` type text after boot
+(`|` = cursor down), `-S N` save a PNG after frame N and quit, `-o file`
+its name (default `zxshot.png`), `-w file` write the sound as raw stereo
+doubles, `-b` print the emulation speed every 250 frames (with `-f`: how
+fast it can go).
