@@ -5,9 +5,9 @@
 // a client receives a ClientMessage only on its own windows. XDND has a way
 // around this: a target may name a proxy window (XdndProxy), and sources
 // then send their messages there. So this library opens its own display
-// connection, creates a hidden window, finds the program's top-level window
+// connection, creates a hidden window, finds the program's top-level windows
 // (the X Resource extension says which process owns each window) and sets
-// XdndAware and XdndProxy on it. Everything then runs on the library's
+// XdndAware and XdndProxy on them. Everything then runs on the library's
 // connection, polled by DropPoll: no thread.
 //
 // libXRes is loaded at run time (its development header is often missing);
@@ -41,7 +41,8 @@ struct Item { int kind; std::string text; };
 
 static Display* dpy = nullptr;
 static Window proxy = 0;       // our hidden window: receives XDND and selections
-static Window target = 0;      // the program's top-level window
+static bool marked = false;    // a window of the program is a drop target
+static std::vector<Window> mapped;   // newly mapped top-level windows to look at
 static std::deque<Item> items;
 static std::string lastData;   // DROP_DATA is never produced natively
 
@@ -100,22 +101,44 @@ static pid_t WindowPid(Window w)
 	return pid;
 }
 
-// The first window of this process, searching down from w (a top-level
-// window of the program, or the window inside a window manager's frame).
-static Window FindOwn(Window w, pid_t me, int depth)
+static void MarkWindow(Window w);
+
+// Makes every window of this process at or below w a drop target (w is a
+// top-level window: the program's own, or a window manager's frame around
+// it). Returns how many it found.
+static int MarkOwn(Window w, pid_t me, int depth)
 {
 	if (w == proxy) return 0;   // ours too, but not the program's
 	if (WindowPid(w) == me) {
 		XWindowAttributes a;
-		if (XGetWindowAttributes(dpy, w, &a) && a.c_class == InputOutput) return w;
+		if (XGetWindowAttributes(dpy, w, &a) && a.c_class == InputOutput) {
+			MarkWindow(w);
+			return 1;
+		}
 	}
 	if (depth > 3) return 0;
 	Window root, parent, *kids = nullptr;
 	unsigned int n = 0;
 	if (!XQueryTree(dpy, w, &root, &parent, &kids, &n)) return 0;
-	Window found = 0;
-	for (unsigned int i = 0; i < n && !found; i++) found = FindOwn(kids[i], me, depth + 1);
+	int found = 0;
+	for (unsigned int i = 0; i < n; i++) found += MarkOwn(kids[i], me, depth + 1);
 	if (kids) XFree(kids);
+	return found;
+}
+
+// A window can vanish between the calls that look at it, and Xlib's
+// default answer to the error is to end the program. The handler is
+// shared with the runtime's own connection, so it is swapped only while
+// this library's requests are answered.
+static int IgnoreXError(Display*, XErrorEvent*) { return 0; }
+
+static int MarkOwnSafely(Window w)
+{
+	XSync(dpy, False);
+	int (*old)(Display*, XErrorEvent*) = XSetErrorHandler(IgnoreXError);
+	int found = MarkOwn(w, getpid(), 0);
+	XSync(dpy, False);
+	XSetErrorHandler(old);
 	return found;
 }
 
@@ -265,6 +288,10 @@ static void AskClipboard(Atom selection)
 
 static void HandleEvent(XEvent& e)
 {
+	if (e.type == MapNotify) {
+		if (e.xmap.event == DefaultRootWindow(dpy)) mapped.push_back(e.xmap.window);
+		return;
+	}
 	if (e.type == ClientMessage) {
 		Atom m = e.xclient.message_type;
 		const long* l = e.xclient.data.l;
@@ -339,12 +366,19 @@ static void FindTarget();
 static void Pump()
 {
 	if (!dpy) return;
-	if (!target && haveXRes && time(nullptr) != lastLook) FindTarget();
+	if (!marked && haveXRes && time(nullptr) != lastLook) FindTarget();
 	while (XPending(dpy)) {
 		XEvent e;
 		XNextEvent(dpy, &e);
 		HandleEvent(e);
 	}
+	// a window the program opens later (a second window, or one made anew
+	// at another size) is a drop target too
+	if (haveXRes) {
+		for (Window w : mapped)
+			if (MarkOwnSafely(w) > 0) marked = true;
+	}
+	mapped.clear();
 	if (clipAsking != None && time(nullptr) - clipAskedAt > 2) clipAsking = None;   // no owner answered
 }
 
@@ -398,26 +432,30 @@ static void NameWindow(Window w)
 		8, PropModeReplace, (const unsigned char*)name.c_str(), (int)name.size());
 }
 
-// Looks for the program's window and makes it a drop target. The runtime
+// Looks for the program's windows and makes them drop targets. The runtime
 // creates its window at the program's first Poll, which may come after
-// DropInit, so DropPoll keeps looking (twice a second) until it is there.
+// DropInit, so DropPoll keeps looking (once a second) until there is one;
+// windows mapped after that are seen through MapNotify on the root.
 static void FindTarget()
 {
 	haveXRes = true;
 	lastLook = time(nullptr);
 	Window root = DefaultRootWindow(dpy), r, parent, *kids = nullptr;
 	unsigned int n = 0;
-	pid_t me = getpid();
 	if (XQueryTree(dpy, root, &r, &parent, &kids, &n)) {
-		for (int i = (int)n - 1; i >= 0 && !target; i--) target = FindOwn(kids[i], me, 0);
+		for (unsigned int i = 0; i < n; i++)
+			if (MarkOwnSafely(kids[i]) > 0) marked = true;
 		if (kids) XFree(kids);
 	}
-	if (!target) return;
-	NameWindow(target);
+}
+
+static void MarkWindow(Window w)
+{
+	NameWindow(w);
 	long version = 5;
-	XChangeProperty(dpy, target, A_XdndAware, XA_ATOM, 32, PropModeReplace, (unsigned char*)&version, 1);
+	XChangeProperty(dpy, w, A_XdndAware, XA_ATOM, 32, PropModeReplace, (unsigned char*)&version, 1);
 	XChangeProperty(dpy, proxy, A_XdndAware, XA_ATOM, 32, PropModeReplace, (unsigned char*)&version, 1);
-	XChangeProperty(dpy, target, A_XdndProxy, XA_WINDOW, 32, PropModeReplace, (unsigned char*)&proxy, 1);
+	XChangeProperty(dpy, w, A_XdndProxy, XA_WINDOW, 32, PropModeReplace, (unsigned char*)&proxy, 1);
 	XChangeProperty(dpy, proxy, A_XdndProxy, XA_WINDOW, 32, PropModeReplace, (unsigned char*)&proxy, 1);
 	XFlush(dpy);
 }
@@ -440,6 +478,7 @@ int drop_init()
 	A_DropProp = I("SCINC_DROP"); A_ClipProp = I("SCINC_CLIP");
 
 	if (!LoadXRes()) { fprintf(stderr, "drop_dl: libXRes not found, drag and drop is off\n"); return 0; }
+	XSelectInput(dpy, root, SubstructureNotifyMask);   // MapNotify of new windows
 	FindTarget();
 	return 1;
 }

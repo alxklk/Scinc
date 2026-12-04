@@ -31,6 +31,8 @@ program's window: it has no name or process id property, but the X Resource
 extension (libXRes, loaded at run time) tells which process owns each window.
 It then sets `XdndAware` and `XdndProxy` on that window. The runtime creates
 its window at the first `Poll`, so `DropPoll` keeps looking until it exists.
+Windows the program opens later (a second window, or one made anew at
+another size) are found through MapNotify on the root, and take drops too.
 Everything runs on that connection when the program calls `DropPoll`, with no
 thread.
 
