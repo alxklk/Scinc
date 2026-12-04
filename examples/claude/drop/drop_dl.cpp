@@ -56,6 +56,10 @@ static time_t lastLook = 0;     // when it was last looked for
 // the drag in progress
 static Window dragSource = 0;
 static int dragVersion = 0;
+// the window the source sent its messages to, which every reply names:
+// GTK and Firefox name the program's window, Chromium the proxy, and
+// Chromium ignores replies from any other window
+static Window dragTo = 0;
 static Atom dragType = None;    // the type we will ask for, None = refuse
 
 // ---------------------------------------------------------------- XRes
@@ -264,6 +268,7 @@ static void HandleEvent(XEvent& e)
 	if (e.type == ClientMessage) {
 		Atom m = e.xclient.message_type;
 		const long* l = e.xclient.data.l;
+		dragTo = e.xclient.window;
 		if (m == A_XdndEnter) {
 			dragSource = (Window)l[0];
 			dragVersion = (int)((unsigned long)l[1] >> 24);
@@ -286,14 +291,14 @@ static void HandleEvent(XEvent& e)
 		} else if (m == A_XdndPosition) {
 			dragSource = (Window)l[0];
 			bool ok = dragType != None;
-			SendXdnd(dragSource, A_XdndStatus, (long)target, ok ? 1 : 0, 0, 0,
+			SendXdnd(dragSource, A_XdndStatus, (long)dragTo, ok ? 1 : 0, 0, 0,
 				ok ? (long)A_XdndActionCopy : 0);
 		} else if (m == A_XdndLeave) {
 			dragSource = 0;
 		} else if (m == A_XdndDrop) {
 			dragSource = (Window)l[0];
 			if (dragType == None) {
-				SendXdnd(dragSource, A_XdndFinished, (long)target, 0, 0, 0, 0);
+				SendXdnd(dragSource, A_XdndFinished, (long)dragTo, 0, 0, 0, 0);
 				dragSource = 0;
 			} else {
 				Time t = dragVersion >= 1 ? (Time)l[2] : CurrentTime;
@@ -308,7 +313,7 @@ static void HandleEvent(XEvent& e)
 			bool ok = s.property != None && ReadProp(s.property, data, nullptr);
 			if (ok) AddText(data, dragType == A_UriList);
 			if (dragSource) {
-				SendXdnd(dragSource, A_XdndFinished, (long)target, ok ? 1 : 0, 0, 0,
+				SendXdnd(dragSource, A_XdndFinished, (long)dragTo, ok ? 1 : 0, 0, 0,
 					ok ? (long)A_XdndActionCopy : 0);
 			}
 			dragSource = 0;
@@ -345,6 +350,54 @@ static void Pump()
 
 // ---------------------------------------------------------------- the API
 
+// The program's name for its window title: the source file of the command
+// line ("Scinc zx.cpp" gives "zx"), else "Scinc".
+static std::string ProgramName()
+{
+	std::string name = "Scinc";
+	FILE* f = fopen("/proc/self/cmdline", "rb");
+	if (!f) return name;
+	std::string all;
+	int c;
+	while ((c = fgetc(f)) != EOF) all += (char)c;
+	fclose(f);
+	size_t p = 0;
+	while (p < all.size()) {
+		std::string arg = all.c_str() + p;
+		p += arg.size() + 1;
+		size_t n = arg.size();
+		if (n > 4 && arg.compare(n - 4, 4, ".cpp") == 0) {
+			size_t sl = arg.rfind('/');
+			name = arg.substr(sl == std::string::npos ? 0 : sl + 1);
+			name.resize(name.size() - 4);
+			break;
+		}
+	}
+	return name;
+}
+
+// Chrome and other Chromium programs drop only on a window that has a name
+// (WM_NAME): over a nameless window they test the window manager's frame
+// instead, which takes no drops. The runtime's window has no name, so it
+// gets one here (which also titles it in the window manager).
+static void NameWindow(Window w)
+{
+	Atom type;
+	int format;
+	unsigned long n = 0, after;
+	unsigned char* data = nullptr;
+	if (XGetWindowProperty(dpy, w, XA_WM_NAME, 0, 1, False, AnyPropertyType,
+			&type, &format, &n, &after, &data) == Success && data) {
+		XFree(data);
+		if (type != None) return;   // it has a name already
+	}
+	std::string name = ProgramName();
+	XChangeProperty(dpy, w, XA_WM_NAME, XA_STRING, 8, PropModeReplace,
+		(const unsigned char*)name.c_str(), (int)name.size());
+	XChangeProperty(dpy, w, XInternAtom(dpy, "_NET_WM_NAME", False), XInternAtom(dpy, "UTF8_STRING", False),
+		8, PropModeReplace, (const unsigned char*)name.c_str(), (int)name.size());
+}
+
 // Looks for the program's window and makes it a drop target. The runtime
 // creates its window at the program's first Poll, which may come after
 // DropInit, so DropPoll keeps looking (twice a second) until it is there.
@@ -360,6 +413,7 @@ static void FindTarget()
 		if (kids) XFree(kids);
 	}
 	if (!target) return;
+	NameWindow(target);
 	long version = 5;
 	XChangeProperty(dpy, target, A_XdndAware, XA_ATOM, 32, PropModeReplace, (unsigned char*)&version, 1);
 	XChangeProperty(dpy, proxy, A_XdndAware, XA_ATOM, 32, PropModeReplace, (unsigned char*)&version, 1);

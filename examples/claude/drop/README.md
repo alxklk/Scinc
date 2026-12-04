@@ -34,10 +34,17 @@ its window at the first `Poll`, so `DropPoll` keeps looking until it exists.
 Everything runs on that connection when the program calls `DropPoll`, with no
 thread.
 
-Tested under Xvfb with drags from a GTK 3 program (which uses the real XDND
-protocol) and with `xclip` for the clipboard. It has not been tried under a
-desktop window manager yet. The window search descends into window-manager
-frames, which is the part to check there.
+Chromium-based browsers (Chrome) need two more things. They drop only on a
+window that has a name (`WM_NAME`); over a nameless window they test the
+window manager's frame instead, which takes no drops. So the library names
+the program's window after its source file (`zx.cpp` gives "zx") when it
+has no name, which also titles it in the window manager. And they send
+their messages to the proxy and ignore replies that name any other window,
+so every reply names the window the source wrote to.
+
+Tested under Xvfb, with and without xfwm4, with links dragged from Firefox
+and Chrome, a file dragged from a GTK 3 program, and `xclip` for the
+clipboard.
 
 ## In a page
 
