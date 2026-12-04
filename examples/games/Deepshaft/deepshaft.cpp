@@ -14,8 +14,9 @@
 // Keys: W S or Up Down move, A D strafe (or Alt with Left Right), Left Right
 // turn, Shift run, Space or F or the mouse button fire, E or Enter use (doors,
 // switches, secret walls), 1 2 3 weapons, Tab or M map, P or Esc pause.
-// The mouse turns and looks up and down; held at the left or right edge of
-// the window it keeps turning.
+// The mouse turns and looks up and down: it is captured while playing (pause
+// to free it). Where it can't be captured, the cursor's movement turns, and
+// held at the left or right edge of the window it keeps turning.
 //
 // The level legend:
 //   # X M T Z G   walls: rock, brick, metal, computers, hazard stripes, slime
@@ -356,6 +357,8 @@ int mLastX=0;        // the mouse at the last frame, for mouse look
 int mLastY=0;
 int mHave=0;         // 0: no last position yet
 float mIdleT=0;      // seconds since the mouse last moved
+int mCap=0;          // 1 while the mouse is captured
+int mHeld=0;         // 1: the button that started or resumed play is still down
 int hp=100;
 int armor=0;
 int bullets=50;
@@ -1492,11 +1495,33 @@ void PlayerControl()
 	int mys=0;
 	int mb=0;
 	GetMouseState(mxs,mys,mb);
-	// mouse look: the cursor's movement turns and tilts the view; at the
+	int mdx=0;
+	int mdy=0;
+	if(GetMouseMotion(mdx,mdy)==1)
+	{
+		// captured: the mouse's movement turns and tilts the view
+		mCap=1;
+		SetAngle(ang+mdx*0.0025);
+		pitch-=mdy*0.7;
+		if(pitch>PITCHMAX)pitch=PITCHMAX;
+		if(pitch<-PITCHMAX)pitch=-PITCHMAX;
+		mHave=0;
+	}
+	else if(mCap==1)
+	{
+		gs=GS_PAUSE;   // the capture ended (focus lost, or Esc in the page)
+		return;
+	}
+	else if(SetMouseCapture(1)==1)
+	{
+		mCap=1;
+		mHave=0;
+	}
+	// not captured, mouse look: the cursor's movement turns and tilts the view; at the
 	// left or right edge it keeps turning, until the mouse rests 1.5 s (the
 	// cursor may have left the window, and no event says so)
 	mIdleT+=dt;
-	if(mHave==1&&(mxs!=mLastX||mys!=mLastY))
+	if(mCap==0&&mHave==1&&(mxs!=mLastX||mys!=mLastY))
 	{
 		mIdleT=0;
 		int ddx=mxs-mLastX;
@@ -1509,7 +1534,7 @@ void PlayerControl()
 			if(pitch<-PITCHMAX)pitch=-PITCHMAX;
 		}
 	}
-	if(mHave==1&&mIdleT<1.5)
+	if(mCap==0&&mHave==1&&mIdleT<1.5)
 	{
 		if(mxs<16)SetAngle(ang-(16-mxs)/16.0*turn*dt);
 		if(mxs>W-17)SetAngle(ang+(mxs-(W-17))/16.0*turn*dt);
@@ -1517,7 +1542,8 @@ void PlayerControl()
 	mLastX=mxs;
 	mLastY=mys;
 	mHave=1;
-	if(Key2(' ','f')==1||KeyPressed('F')!=0||(mb&1)!=0)Fire();
+	if((mb&1)==0)mHeld=0;
+	if(Key2(' ','f')==1||KeyPressed('F')!=0||((mb&1)!=0&&mHeld==0))Fire();
 }
 
 void UpdateWorld()
@@ -2392,7 +2418,11 @@ int main()
 			int my=0;
 			int mb=0;
 			GetMouseState(mx,my,mb);
-			if((mb&1)!=0&&(prevMB&1)==0)NewGame();
+			if((mb&1)!=0&&(prevMB&1)==0)
+			{
+				NewGame();
+				mHeld=1;
+			}
 			prevMB=mb;
 			titleT+=dt;
 			if(gs==GS_TITLE)DrawTitle();
@@ -2405,9 +2435,20 @@ int main()
 		}
 		else if(gs==GS_PAUSE)
 		{
+			int mx=0;
+			int my=0;
+			int mb=0;
+			GetMouseState(mx,my,mb);
+			if((mb&1)!=0&&(prevMB&1)==0)
+			{
+				gs=GS_PLAY;
+				mHeld=1;
+			}
+			prevMB=mb;
 			DrawGame();
 			Darken(0,0,W,VH,120);
 			TextC("PAUSED",W/2,100,4,0xffe070);
+			TextC("P, ESC OR A CLICK TO GO ON",W/2,140,1,0xc0c0c0);
 		}
 		else if(gs==GS_DEAD)
 		{
@@ -2416,7 +2457,12 @@ int main()
 		}
 		else if(gs==GS_DONE)DrawDone();
 		else DrawEnd();
-		if(gs!=GS_PLAY)mHave=0;   // the cursor's jump meanwhile is no turn
+		if(gs!=GS_PLAY)
+		{
+			mHave=0;   // the cursor's jump meanwhile is no turn
+			if(mCap==1)SetMouseCapture(0);
+			mCap=0;
+		}
 		PumpSfx();
 		g.BitBlt(scr,W,H,0,0);
 		Present();

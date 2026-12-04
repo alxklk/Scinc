@@ -14,7 +14,7 @@ Shaft) and clear them out.
 | W S, Up Down | move |
 | A D, or Alt with Left Right | strafe |
 | Left Right | turn |
-| the mouse | turn, and look up and down (at most 12°); held at the left or right edge of the window it keeps turning |
+| the mouse | turn, and look up and down (at most 12°). It is captured while you play: pause (P or Esc) to free it, click to go on. Where it can't be captured, held at the left or right edge of the window it keeps turning |
 | Shift | run |
 | Space, F, or the mouse button | fire |
 | E, Enter | open doors, press switches, find secret walls |
