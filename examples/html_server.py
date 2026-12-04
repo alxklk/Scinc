@@ -11,7 +11,11 @@
 #   camera and the microphone only over https, or from localhost.
 # The compiling happens in a temporary copy of the folder made of symlinks, so
 # nothing is written into the folder itself.
-import html, http.server, os, shutil, ssl, subprocess, sys, tempfile, threading, urllib.parse
+# /fetch?url=<address> downloads a file for a page (pages can download only
+# from sites that allow cross-origin requests; claude/drop's DropProxyUrl
+# uses this). Only public http(s) addresses, at most 32 MB.
+import html, http.server, ipaddress, os, shutil, socket, ssl, subprocess, sys, tempfile, threading
+import urllib.error, urllib.parse, urllib.request
 
 root = os.path.realpath(sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.abspath(__file__)))
 port = int(sys.argv[2]) if len(sys.argv) > 2 else 8000
@@ -58,6 +62,28 @@ def has_pages(d):
         pass
     return False
 
+FETCH_LIMIT = 32 * 1024 * 1024
+
+def public_host(url):
+    """True if url is http(s) and its host has only public addresses."""
+    p = urllib.parse.urlsplit(url)
+    if p.scheme not in ('http', 'https') or not p.hostname:
+        return False
+    try:
+        infos = socket.getaddrinfo(p.hostname, p.port or (443 if p.scheme == 'https' else 80))
+    except (OSError, ValueError):
+        return False
+    return bool(infos) and all(ipaddress.ip_address(i[4][0].split('%')[0]).is_global for i in infos)
+
+class PublicRedirects(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only to a public address too."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not public_host(newurl):
+            raise urllib.error.HTTPError(newurl, 403, 'redirect to a non-public address', headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+fetcher = urllib.request.build_opener(PublicRedirects)
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *a, **k):
         super().__init__(*a, directory=root, **k)
@@ -74,6 +100,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return shown(real)
 
     def send_head(self):
+        u = urllib.parse.urlsplit(self.path)
+        if u.path == '/fetch':
+            return self.send_fetch(urllib.parse.parse_qs(u.query).get('url', [''])[0])
         path = self.translate_path(self.path)
         if not self.allowed(path):
             self.send_error(404, 'Only .html pages and .cpp programs are served here')
@@ -82,6 +111,31 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if real.endswith('.cpp') and os.path.isfile(real):
             return self.send_program(real)
         return super().send_head()
+
+    def send_fetch(self, url):
+        import io
+        if not public_host(url):
+            self.send_error(403, 'Only public http and https addresses are fetched')
+            return None
+        try:
+            req = urllib.request.Request(url, headers={'User-Agent': 'Scinc html_server'})
+            with fetcher.open(req, timeout=30) as r:
+                body = r.read(FETCH_LIMIT + 1)
+        except urllib.error.HTTPError as e:
+            self.send_error(e.code, str(e.reason))
+            return None
+        except Exception as e:
+            self.send_error(502, 'Cannot fetch: %s' % e)
+            return None
+        if len(body) > FETCH_LIMIT:
+            self.send_error(413, 'Larger than 32 MB')
+            return None
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/octet-stream')
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        return io.BytesIO(body)
 
     def send_program(self, real):
         import io
