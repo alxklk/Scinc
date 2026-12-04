@@ -128,9 +128,9 @@ void KbdWinMoved(int w, int x, int y){
     if(kbdWin>=0) if(w==kbdWin){ kbdPosX=x; kbdPosY=y; kbdPosKnown=1; }
 }
 
-void OpenKbd(){
-    if(kbdWin>=0) return;
-    kbdWin=wsys.CreateWindow(KB_W,KB_H,1,1,1);
+// puts the keyboard window under the screen (when it opens, and when the
+// main window is made anew at another scale)
+void KbdFollow(){
     int ox=0;
     int oy=0;
     wsys.GetWindowPos(mainWin,&ox,&oy);
@@ -145,6 +145,12 @@ void OpenKbd(){
     kbdPosKnown=0;
     kbdCheck=1;
     kbdCheckAt=Time()+0.5;
+}
+
+void OpenKbd(){
+    if(kbdWin>=0) return;
+    kbdWin=wsys.CreateWindow(KB_W,KB_H,1,1,1);
+    KbdFollow();
     for(int r=0;r<8;r++) kbdShown[r]=-1;
 }
 

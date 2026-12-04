@@ -4,7 +4,7 @@ A ZX Spectrum emulator written in Scinc: Z80 CPU, ULA screen and border,
 keyboard, beeper, the 128K's memory paging and AY-3-8912 sound chip, tapes
 and snapshots.
 
-    Scinc zx.cpp [-48|-128] [-s scale] [-nofast] [file or URL]
+    Scinc zx.cpp [-48|-128] [-s scale] [-m backend] [-nofast] [file or URL]
 
 Build the two helper libraries once (they handle dropping, pasting and
 downloading; see below):
@@ -15,7 +15,8 @@ downloading; see below):
 aren't built or can't be (Windows, Mac).
 
 Run it from this folder (the ROMs are read from `roms/`). The default model
-is the 128K; `-48` starts a 48K. `-s 3` makes the window 3x (default 2x).
+is the 128K; `-48` starts a 48K. `-s 3` makes the window 3x (default 2x),
+and `-m` picks how it is drawn (see Window below).
 
 **Files:** `.tap` and `.tzx` tapes are inserted and loaded at once
 (`LOAD ""` is typed for you, or Enter is pressed on the 128K's Tape Loader
@@ -76,6 +77,8 @@ for example, work only that way.
 | F12 | sound on / off |
 | Shift+F12 | flicker mixing: automatic / always / never |
 | Insert | the virtual keyboard window (also `-k` at start) |
+| PgUp / PgDn | window scale up / down (1 to 8) |
+| Home | next drawing backend |
 
 `SAVE` in BASIC appends to `zxsaved.tap`.
 
@@ -106,6 +109,25 @@ appears under the screen.
 
 Keys pressed in any way (PC keyboard, joystick, typed text) light up.
 Closing the window, or Insert again, puts it away.
+
+## Window
+
+PgUp and PgDn change the scale while the emulator runs (1x to 8x). A
+window resized by hand, or maximized, snaps to the largest whole scale
+that fits in it: a Scinc window larger than its picture would show
+garbage. Home switches the drawing backend, which `-m` also sets at start:
+
+| `-m` | Backend |
+|------|---------|
+| 0 | X11, plain |
+| 1 | X11 shared memory (the default) |
+| 2 | OpenGL |
+| 3 | OpenGL with a pixel buffer object |
+
+The runtime can change neither the scale nor the backend of a window, so
+the emulator makes the window anew in the same place (the keyboard window
+follows it). In a page the browser draws the picture, and the zoom buttons
+above it set the scale.
 
 ## Tapes
 

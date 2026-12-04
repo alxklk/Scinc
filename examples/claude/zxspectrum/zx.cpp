@@ -1,6 +1,6 @@
 // zx.cpp - a ZX Spectrum 48K / 128K emulator in Scinc.
 //
-//   Scinc zx.cpp [-48|-128] [-s scale] [-nofast] [file or URL]
+//   Scinc zx.cpp [-48|-128] [-s scale] [-m backend] [-nofast] [file or URL]
 //
 // file: .tap / .tzx (loaded with LOAD ""), .sna / .z80 snapshots, .scr,
 // or a .zip with one of these. Files and links can be dropped on the window
@@ -18,7 +18,10 @@
 // F1 help, F2 save snapshot, F3 load the last snapshot, F4 open a file, F5 reset,
 // F6 48K/128K, F7 tape play/stop, F8 rewind tape, F9 turbo,
 // F10 joystick, F11 instant tape loading on/off, F12 sound on/off,
-// Insert the virtual keyboard window (zxkeys.h; -k opens it at start).
+// Insert the virtual keyboard window (zxkeys.h; -k opens it at start),
+// PgUp/PgDn the window scale (1-8; a window resized by hand snaps to one),
+// Home the drawing backend (-m: 0 X11 plain, 1 X11 shared memory,
+// 2 OpenGL, 3 OpenGL with PBO).
 #include <stdio.h>
 #define G_SCREEN_WIDTH 320
 #define G_SCREEN_HEIGHT 256
@@ -236,8 +239,8 @@ void Osd(char* s){
 // (stext calls, not a string table: Scinc mislinks repeated literals in
 // global initialisers)
 void DrawHelp(){
-    g.Rect(12,14,296,200,0xe0101020);
-    int x=20; int y=20; int c=0xffd0d0d0;
+    g.Rect(12,12,296,242,0xe0101020);
+    int x=20; int y=18; int c=0xffd0d0d0;
     stext("ZX SPECTRUM 48K/128K IN SCINC",x,y,0xffffff60); y+=18;
     stext("Shift   CAPS SHIFT    Ctrl  SYMBOL SHIFT",x,y,c); y+=12;
     stext("Bksp    DELETE        Tab   EXTEND MODE",x,y,c); y+=12;
@@ -249,8 +252,9 @@ void DrawHelp(){
     stext("F9  turbo             F10 joystick type",x,y,c); y+=12;
     stext("F11 instant loading   F12 sound on/off",x,y,c); y+=12;
     stext("Shift+F12 flicker mixing: auto/on/off",x,y,c); y+=12;
+    stext("PgUp/PgDn window scale   Home backend",x,y,c); y+=12;
     stext("Ins virtual keyboard window",x,y,c); y+=18;
-    stext("Scinc zx.cpp [-48|-128] [-s N] [file]",x,y,c); y+=12;
+    stext("Scinc zx.cpp [-48|-128] [-s N] [-m N] [file]",x,y,c); y+=12;
     stext("files: .tap .tzx .sna .z80 .scr .zip",x,y,c); y+=12;
 #ifdef ZX_DROP
     stext("drop files or links here; Shift+Ins or",x,y,c); y+=12;
@@ -670,10 +674,103 @@ void DrawPrompt(){
     if((frameNo&16)!=0) g.Rect(6+cx*6,130,6,2,0xffffffff);
 }
 
+// ---- window scale and drawing backend ---------------------------------------------
+// The window is made anew for another scale or backend (the runtime has no
+// call to change either), at the same place. PgUp/PgDn change the scale,
+// Home the backend, and a window resized by hand snaps to the largest whole
+// scale that fits (a window larger than its picture would show garbage).
+// In a page the browser draws, and the zoom buttons above the screen scale.
+int mainMode=1;           // CreateWindow's mode: the drawing backend
+int modeCount=4;
+float remadeAt=-10;       // when the window was last made anew
+int resizeW=0;            // a size the user gave the window, not yet acted on
+int resizeH=0;
+float resizeAt=0;
+
+void ModeName(int mode, char* out){
+    if(mode==0) snprintf(out,32,"X11 plain");
+    else if(mode==1) snprintf(out,32,"X11 shared memory");
+    else if(mode==2) snprintf(out,32,"OpenGL");
+    else snprintf(out,32,"OpenGL with PBO");
+}
+
+void RemakeMain(int scale, int mode){
+    if(scale<1) scale=1;
+    if(scale>8) scale=8;
+    int ox=0;
+    int oy=0;
+    wsys.GetWindowPos(mainWin,&ox,&oy);
+    int px=ox;                // no move seen: the frame is at 0,0 (or no WM)
+    int py=oy;
+    if(mainPosKnown!=0){ px=mainPosX; py=mainPosY; }
+    remadeAt=Time();
+    wsys.DeleteWindow(mainWin);
+    mainWin=wsys.CreateWindow(SW,SH,scale,scale,mode);
+    g.SetActiveRT(wsys.GetWindowRT(mainWin));
+    wsys.SetWindowPos(mainWin,px-ox,py-oy);
+    mainScale=scale;
+    mainMode=mode;
+    resizeW=0;
+    InvalidateScreen();
+    prevFresh=0;
+    if(kbdWin>=0) KbdFollow();
+}
+
+void ScaleBy(int d){
+#ifdef __JS__
+    Osd("use the zoom buttons above the screen");
+#else
+    int s=mainScale+d;
+    if(s<1) s=1;
+    if(s>8) s=8;
+    if(s!=mainScale) RemakeMain(s,mainMode);
+    char m[64]; snprintf(m,64,"scale %d (%dx%d)",mainScale,SW*mainScale,SH*mainScale); Osd(m);
+#endif
+}
+
+void NextMode(){
+#ifdef __JS__
+    Osd("a page has one backend: the browser's");
+#else
+    RemakeMain(mainScale,(mainMode+1)%modeCount);
+    char n[32]; ModeName(mainMode,n);
+    char m[64]; snprintf(m,64,"backend: %s",n); Osd(m);
+#endif
+}
+
+// the main window got a size: if the user resized it, snap it to a scale
+// (acted on when the size has rested for 0.4 s, so a drag makes one window)
+void MainResized(int w, int h){
+#ifndef __JS__
+    if(w<=0 || h<=0) return;
+    if(w==SW*mainScale) if(h==SH*mainScale){ resizeW=0; return; }
+    if(Time()-remadeAt<1.0) return;    // the new window settling
+    resizeW=w; resizeH=h;
+    resizeAt=Time()+0.4;
+#endif
+}
+
+void CheckResize(){
+    if(resizeW==0) return;
+    if(Time()<resizeAt) return;
+    int sx=resizeW/SW;
+    int sy=resizeH/SH;
+    int s=sx; if(sy<s) s=sy;
+    if(s<1) s=1;
+    if(s>8) s=8;
+    resizeW=0;
+    RemakeMain(s,mainMode);
+    char m[64]; snprintf(m,64,"scale %d (%dx%d)",mainScale,SW*mainScale,SH*mainScale); Osd(m);
+}
+
 void HandleEvents(){
     SScincEvent ev;
     while(GetScincEvent(ev)){
-        if(ev.type=='WMOV'){ KbdWinMoved(ev.w,ev.x,ev.y); continue; }
+        if(ev.type=='WMOV'){
+            KbdWinMoved(ev.w,ev.x,ev.y);
+            if(ev.w==mainWin) MainResized(ev.z,ev.h);
+            continue;
+        }
         if(kbdWin>=0) if(ev.w==kbdWin){
             if(ev.type=='WDEL'){ CloseKbd(); continue; }
             if(ev.type=='MLDN' || ev.type=='MLUP' || ev.type=='MRDN'){ KbdMouse(ev.type,ev.x,ev.y); continue; }
@@ -703,6 +800,9 @@ void HandleEvents(){
 #endif
 #endif
             if(c==4012){ ToggleKbd(); continue; }     // Insert: the virtual keyboard
+            if(c==4004){ ScaleBy(1); continue; }      // PgUp, PgDn: window scale
+            if(c==4005){ ScaleBy(-1); continue; }
+            if(c==4006){ NextMode(); continue; }      // Home: drawing backend
             if(c==2004){
                 prompt=1; promptLen=0; promptBuf[0]=0;
                 heldN=0;
@@ -724,6 +824,7 @@ void HandleEvents(){
 int main(int argc, pchar* argv){
     int m=1;
     int scale=2;
+    int mode=1;
     int fileArg=0;
     int shotAt=0;
     int typeArg=0;
@@ -744,13 +845,15 @@ int main(int argc, pchar* argv){
             if(a[1]=='w') if(i+1<argc){ i++; wavOut=fopen(argv[i],"wb"); wavOn=1; }
             if(a[1]=='S') if(i+1<argc){ i++; char* v=argv[i]; int k=0; int n=0; while(v[k]!=0){ n=n*10+v[k]-'0'; k++; } shotAt=n; }
             if(a[1]=='t') if(i+1<argc){ i++; typeArg=i; }
-            if(a[1]=='s') if(i+1<argc){ i++; char* v=argv[i]; scale=v[0]-'0'; if(scale<1) scale=1; if(scale>6) scale=6; }
+            if(a[1]=='s') if(i+1<argc){ i++; char* v=argv[i]; scale=v[0]-'0'; if(scale<1) scale=1; if(scale>8) scale=8; }
+            if(a[1]=='m') if(i+1<argc){ i++; char* v=argv[i]; mode=v[0]-'0'; if(mode<0) mode=0; if(mode>3) mode=3; }
         } else fileArg=i;
     }
     mainScale=scale;
-    if(scale!=2){
+    mainMode=mode;
+    if(scale!=2 || mode!=1){
         wsys.DeleteWindow(mainWin);
-        mainWin=wsys.CreateWindow(SW,SH,scale,scale,1);
+        mainWin=wsys.CreateWindow(SW,SH,scale,scale,mode);
         g.SetActiveRT(wsys.GetWindowRT(mainWin));
     }
     Z80Tables();
@@ -765,6 +868,8 @@ int main(int argc, pchar* argv){
         if(e.type=='MLDN') quitReq=0;
         else if(e.type=='WDEL' || e.type=='WDST'){
             if(e.w!=mainWin) return 0;
+            // the old window of one made anew (which may get the same id)
+            if(e.type=='WDST') if(Time()-remadeAt<1.0) return 0;
             if(quitReq) exit(0);
             quitReq++;
         }
@@ -799,6 +904,7 @@ int main(int argc, pchar* argv){
     while(quit==0){
         Poll();
         HandleEvents();
+        CheckResize();
 #ifdef ZX_DROP
         PollDrops();
 #endif
