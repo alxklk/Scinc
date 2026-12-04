@@ -57,7 +57,6 @@ int eStep=0;
 int eUp=0;
 int eHold=0;
 int eVol=0;
-float ayTick=4.618;       // AY ticks (clock/8) per output sample
 
 void AyReset(){
     for(int i=0;i<16;i++){ ayR[i]=0; ayS[i]=0; }
@@ -207,7 +206,7 @@ void AudioFrame(int out){
         acc=acc+lev*(t1-t);
         float b=acc/tps;
         if(out!=0){
-            if(model==1) AySample(); else { ayL=0.0; ayRt=0.0; }
+            if(mem128!=0) AySample(); else { ayL=0.0; ayRt=0.0; }
             float xl=b+ayL*0.45;
             float xr=b+ayRt*0.45;
             // DC blocker on the beeper's offset (the AY is unipolar too)

@@ -3,6 +3,10 @@
 // Needs RD, WR, CM, PortIn, PortOut, IoContended, Z80_HOOK_08 and
 // Z80_HOOK_C0 from the includer (see gen_z80.py).
 
+#ifndef Z80_M1
+#define Z80_M1
+#endif
+
 int zA=0;
 int zF=0;
 int zB=0;
@@ -839,6 +843,7 @@ void Z80Run(int tEnd){
             zT+=n*4; zR=(zR+n)&127;
             continue;
         }
+        Z80_M1
         lastQ=zQ; zQ=0;
         CM(zPC) zT+=4; 
         int op=RD(zPC); zPC=(zPC+1)&65535; zR=(zR+1)&127;

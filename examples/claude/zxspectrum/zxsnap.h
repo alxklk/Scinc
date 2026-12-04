@@ -25,12 +25,19 @@ void SetBank(int bank, int src){
     for(int i=0;i<16384;i++) mem[o+i]=FB(src+i);
 }
 
+// a snapshot of a 48K needs the 48K; one of a 128K runs on the 128K or the
+// Pentagon (m: 0 48K, 1 128K, 2 Pentagon)
+void SnapModel(int m){
+    if(m==1) if(model==2) return;
+    if(m!=model) SetModel(m);
+}
+
 // ---- SNA ----------------------------------------------------------------------
 int LoadSna(){
     if(fbLen<49179) return 0;
     int m=0;
     if(fbLen>49179) m=1;
-    if(m!=model) SetModel(m);
+    SnapModel(m);
     ResetMachine();
     AyReset();
     zI=FB(0);
@@ -54,6 +61,7 @@ int LoadSna(){
         zPC=FW(p);
         port7ffd=FB(p+2);
         pagingLocked=(port7ffd>>5)&1;
+        if(betaOk!=0) if(FB(p+3)!=0) trdosIn=1;   // saved inside TR-DOS
         int top=port7ffd&7;
         SetBank(top,27+32768);
         int q=p+4;
@@ -71,7 +79,7 @@ int SaveSna(char* name){
     FILE* f=fopen(name,"wb");
     if(f==0) return 0;
     int size=49179;
-    if(model==1) size=49179+4+5*16384;
+    if(mem128!=0) size=49179+4+5*16384;
     char* b=(char*)malloc(size+16);
     // the 48K format keeps PC on the stack
     int sp=zSP;
@@ -86,15 +94,15 @@ int SaveSna(char* name){
     b[19]=zIFF2*4; b[20]=(zR&127)|zR7; b[21]=zF; b[22]=zA;
     b[23]=sp&255; b[24]=sp>>8; b[25]=zIM; b[26]=border;
     int top=0;
-    if(model==1) top=port7ffd&7;
+    if(mem128!=0) top=port7ffd&7;
     for(int i=0;i<16384;i++){
         b[27+i]=mem[5*16384+i];
         b[27+16384+i]=mem[2*16384+i];
         b[27+32768+i]=mem[top*16384+i];
     }
-    if(model==1){
+    if(mem128!=0){
         int p=49179;
-        b[p]=zPC&255; b[p+1]=zPC>>8; b[p+2]=port7ffd; b[p+3]=0;
+        b[p]=zPC&255; b[p+1]=zPC>>8; b[p+2]=port7ffd; b[p+3]=trdosIn;
         int q=p+4;
         int nb=0;
         for(int k=0;k<8;k++){
@@ -153,8 +161,9 @@ int LoadZ80(){
     int m=0;
     if(ver==2) if(hw>=3) m=1;
     if(ver==3) if(hw>=4) m=1;
+    if(ver==3) if(hw==9) m=2;    // Pentagon
     if(m==1) if(hw>=7) if(hw!=12) printf("this .z80 is for another model (%d), trying it as a 128K\n",hw);
-    if(m!=model) SetModel(m);
+    SnapModel(m);
     ResetMachine();
     AyReset();
     zA=FB(0); zF=FB(1); zC=FB(2); zB=FB(3); zL=FB(4); zH=FB(5);

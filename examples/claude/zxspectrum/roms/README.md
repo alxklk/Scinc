@@ -13,3 +13,7 @@ Ltd). Amstrad allows them to be distributed with emulators, provided that
 the copyright notice is kept and no money is charged for them. Their
 statement (Cliff Lawson, Amstrad, comp.sys.sinclair, 1999) is quoted in full
 in the Debian package's `copyright` file.
+
+`trdos.rom` (the Beta 128 disk interface's TR-DOS ROM) is not included:
+TR-DOS has no licence that allows sharing it. Put your own copy here to
+use `.trd` and `.scl` disks; `../.gitignore` keeps it out of git.

@@ -1,9 +1,10 @@
 // zx.cpp - a ZX Spectrum 48K / 128K emulator in Scinc.
 //
-//   Scinc zx.cpp [-48|-128] [-s scale] [-m backend] [-nofast] [file or URL]
+//   Scinc zx.cpp [-48|-128|-pentagon] [-s scale] [-m backend] [-nofast] [file or URL]
 //
 // file: .tap / .tzx (loaded with LOAD ""), .sna / .z80 snapshots, .scr,
-// or a .zip with one of these. Files and links can be dropped on the window
+// .trd / .scl TR-DOS disks (zxdisk.h; they need a TR-DOS ROM in
+// roms/trdos.rom), or a .zip with one of these. Files and links can be dropped on the window
 // or pasted (Ctrl+V, Shift+Insert). That needs the helper libraries built
 // once (../drop/build_so.sh; ../net/build_so.sh); zx-nodrop.cpp is the
 // emulator without them.
@@ -16,7 +17,7 @@
 // Esc = BREAK, punctuation is typed with SYMBOL SHIFT for you.
 // Arrows + Alt (fire) are the joystick (F10 picks which).
 // F1 help, F2 save snapshot, F3 load the last snapshot, F4 open a file, F5 reset,
-// F6 48K/128K, F7 tape play/stop, F8 rewind tape, F9 turbo,
+// F6 48K/128K/Pentagon, F7 tape play/stop, F8 rewind tape, F9 turbo,
 // F10 joystick, F11 instant tape loading on/off, F12 sound on/off,
 // Insert the virtual keyboard window (zxkeys.h; -k opens it at start),
 // PgUp/PgDn the window scale (1-8; a window resized by hand snaps to one),
@@ -41,6 +42,7 @@ void TapeRewind();
 #include "zxsnap.h"
 #include "zxtape.h"
 #include "zxzip.h"
+#include "zxdisk.h"
 
 // Dropping files and links on the window, pasting, and downloading, with
 // the helper libraries ../drop and ../net (in a page their .js sides are
@@ -247,15 +249,15 @@ void DrawHelp(){
     stext("Esc     BREAK     Arrows+Alt joystick",x,y,c); y+=18;
     stext("F1  this help         F2  save snapshot",x,y,c); y+=12;
     stext("F3  load the last snapshot   F4  open file",x,y,c); y+=12;
-    stext("F5  reset             F6  48K / 128K",x,y,c); y+=12;
+    stext("F5  reset     F6  48K / 128K / Pentagon",x,y,c); y+=12;
     stext("F7  tape play/stop    F8  rewind tape",x,y,c); y+=12;
     stext("F9  turbo             F10 joystick type",x,y,c); y+=12;
     stext("F11 instant loading   F12 sound on/off",x,y,c); y+=12;
     stext("Shift+F12 flicker mixing: auto/on/off",x,y,c); y+=12;
     stext("PgUp/PgDn window scale   Home backend",x,y,c); y+=12;
     stext("Ins virtual keyboard window",x,y,c); y+=18;
-    stext("Scinc zx.cpp [-48|-128] [-s N] [-m N] [file]",x,y,c); y+=12;
-    stext("files: .tap .tzx .sna .z80 .scr .zip",x,y,c); y+=12;
+    stext("Scinc zx.cpp [-48|-128|-p] [-s N] [-m N] [file]",x,y,c); y+=12;
+    stext("files: .tap .tzx .sna .z80 .scr .trd .scl .zip",x,y,c); y+=12;
 #ifdef ZX_DROP
     stext("drop files or links here; Shift+Ins or",x,y,c); y+=12;
     stext("Ctrl+V pastes a link, a path or text",x,y,c); y+=12;
@@ -283,6 +285,7 @@ int haveSnap=0;
 void FullReset(){
     ResetMachine();
     AyReset();
+    FdcReset();
     TapeRewind();
     tapeLastT=0;
 }
@@ -383,6 +386,7 @@ void RunFrame(int audio, int render){
     Z80Run(frameT);
     MixDetect();
     TapeUpdate();
+    DiskFrame();
     AudioFrame(audio);
     zT=zT-frameT;
     if(eiAt>=0) eiAt=eiAt-frameT;
@@ -415,10 +419,13 @@ int KnownName(char* s){
     if(EndsWith(s,".sna")!=0) return 1;
     if(EndsWith(s,".z80")!=0) return 1;
     if(EndsWith(s,".scr")!=0) return 1;
+    if(EndsWith(s,".trd")!=0) return 1;
+    if(EndsWith(s,".scl")!=0) return 1;
     return 0;
 }
 
-// What the file in fbuf is: 1 tape, 2 SNA, 3 Z80, 4 SCR, 5 zip, 0 unknown.
+// What the file in fbuf is: 1 tape, 2 SNA, 3 Z80, 4 SCR, 5 zip, 6 TRD disk,
+// 7 SCL disk, 0 unknown.
 // By its name, else by its contents (a downloaded file's name may say
 // nothing).
 int FileKind(char* name){
@@ -428,7 +435,11 @@ int FileKind(char* name){
     if(EndsWith(name,".sna")!=0) return 2;
     if(EndsWith(name,".z80")!=0) return 3;
     if(EndsWith(name,".scr")!=0) return 4;
+    if(EndsWith(name,".trd")!=0) return 6;
+    if(EndsWith(name,".scl")!=0) return 7;
     if(IsZip()!=0) return 5;
+    if(fbLen>=9) if(FB(0)=='S') if(FB(1)=='I') if(FB(2)=='N') if(FB(3)=='C') if(FB(4)=='L') if(FB(5)=='A') return 7;
+    if(fbLen>=2304) if((fbLen&255)==0) if(FB(0x8e7)==0x10) return 6;   // TR-DOS's mark on the disk
     if(fbLen>=10) if(FB(0)=='Z') if(FB(1)=='X') if(FB(2)=='T') if(FB(3)=='a') return 1;
     if(fbLen==49179 || fbLen==131103 || fbLen==147487) return 2;
     if(fbLen==6912) return 4;
@@ -449,6 +460,16 @@ int OpenBuffer(char* name){
         FullReset();
         autoType=1;
         Osd("tape inserted, loading");
+        return 1;
+    }
+    if(kind==6 || kind==7){
+        if(betaOk==0){ Osd("a disk needs a TR-DOS ROM in roms/trdos.rom"); return 0; }
+        int ok6=0;
+        if(kind==6) ok6=InsertTrd(); else ok6=InsertScl();
+        if(ok6==0){ Osd("bad disk image"); return 0; }
+        FullReset();
+        BootDisk();
+        Osd("disk inserted, booting");
         return 1;
     }
     int ok=0;
@@ -604,8 +625,12 @@ void FKey(int f){
     }
     if(f==5){ FullReset(); Osd("reset"); }
     if(f==6){
-        SetModel(1-model); FullReset();
-        if(model==0) Osd("ZX Spectrum 48K"); else Osd("ZX Spectrum 128K");
+        // 48K, 128K, Pentagon; a disk in the drive is started again
+        SetModel((model+1)%3); FullReset();
+        if(diskIn!=0) if(betaOk!=0) BootDisk();
+        if(model==0) Osd("ZX Spectrum 48K");
+        else if(model==1) Osd("ZX Spectrum 128K");
+        else Osd("Pentagon 128");
     }
     if(f==7){
         if(tapeLoaded==0) Osd("no tape (give a .tap or .tzx file)");
@@ -835,6 +860,7 @@ int main(int argc, pchar* argv){
         char* a=argv[i];
         if(a[0]=='-'){
             if(a[1]=='4') m=0;
+            if(a[1]=='p') m=2;
             if(a[1]=='1') m=1;
             if(a[1]=='n') flashLoad=0;
             if(a[1]=='f') turbo=1;
@@ -860,6 +886,7 @@ int main(int argc, pchar* argv){
     InitScreen();
     InitKeys();
     InitKbd();
+    InitDisk();
     MixInit();
     // ws.h's own handler takes closing any window as a request to quit;
     // the same here, but only for the main window (closing the keyboard

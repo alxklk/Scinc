@@ -4,22 +4,42 @@
 // zxsnap.h.
 
 // ---- models -------------------------------------------------------------
-int model=1;              // 0 = 48K, 1 = 128K
+int model=1;              // 0 = 48K, 1 = 128K, 2 = Pentagon 128
+int mem128=1;             // 128K memory and AY (the 128K and the Pentagon)
 int frameT=69888;         // T-states per frame
 int lineT=224;            // T-states per scanline
 int paperT=14336;         // T-state of the first paper pixel
 int intLen=32;            // how long the interrupt line is held
 float cpuHz=3500000.0;
+float ayTick=4.618;       // AY ticks (clock/8) per output sample
 
-// ---- memory: RAM banks 0..7, then ROM banks 8 and 9 (16K each) ------------
+// ---- memory: RAM banks 0..7, then ROM banks 8 and 9, and the TR-DOS ROM in
+// bank 10 (16K each).
 // 48K: ROM in bank 8, RAM at 4000/8000/C000 = banks 5/2/0, like a 128K
 // with its default paging, so snapshots convert directly.
-int mem[163840];
+int mem[180224];
 int rp[4];                // offset in mem of each 16K page of the address space
 int port7ffd=0;
 int pagingLocked=0;
 int scrBank=5;
 int basicRom=8;           // the bank with the 48 BASIC ROM (tape traps need it)
+
+// The Beta 128 disk interface (zxdisk.h): its TR-DOS ROM replaces the 48
+// BASIC ROM when an instruction is fetched at 3D00-3DFF (3C00-3DFF on the
+// 48K), and goes away at the first fetch from RAM (4000 up), as in FUSE.
+int betaOk=0;             // a TR-DOS ROM is loaded
+int trdosIn=0;            // the TR-DOS ROM is paged in
+int betaMask=0xff00;
+int betaVal=-1;           // never matches while there is no ROM
+// One test per instruction: while TR-DOS is out it matches only the
+// addresses that page it in; while it is in, every instruction (M1Slow
+// then looks for the fetch from RAM). MapPages keeps these up to date.
+int m1Mask=0xffff;
+int m1Val=-1;
+void M1Slow();
+int BetaIn(int port);
+void BetaOut(int port, int v);
+#define Z80_M1 if((zPC&m1Mask)==m1Val) M1Slow();
 
 #define RD(a) mem[rp[(a)>>14]+((a)&16383)]
 #define WR(a,v) { int wa_=(a); if(wa_>=16384) mem[rp[wa_>>14]+(wa_&16383)]=(v); }
@@ -44,6 +64,7 @@ int cpg[4];               // 1 = the 16K page is contended
 
 void MakeContention(){
     for(int i=0;i<72000;i++) ctab[i]=0;
+    if(model==2) return;      // the Pentagon has no contention
     int start=14335; if(model==1) start=14361;
     for(int line=0;line<192;line++){
         for(int x=0;x<128;x++){
@@ -85,9 +106,13 @@ void MapPages(){
         rp[3]=(port7ffd&7)*16384;
         scrBank=5; if((port7ffd&8)!=0) scrBank=7;
         cpg[3]=port7ffd&1;
+        if(model==2) cpg[3]=0;
     }
+    if(trdosIn!=0) rp[0]=10*16384;
+    if(trdosIn!=0){ m1Mask=0; m1Val=0; } else { m1Mask=betaMask; m1Val=betaVal; }
     rp[1]=5*16384; rp[2]=2*16384;
     cpg[0]=0; cpg[1]=1; cpg[2]=0;
+    if(model==2) cpg[1]=0;
 }
 
 char romBuf[16384];
@@ -102,19 +127,42 @@ int LoadRom(char* name, int bank){
     return n;
 }
 
+// the TR-DOS ROM is not free to share: it is used when roms/trdos.rom is
+// there (see the README)
+void LoadTrdos(){
+    FILE* f=fopen("roms/trdos.rom","rb");
+    if(f==0) return;
+    fclose(f);
+    if(LoadRom("roms/trdos.rom",10)==16384) betaOk=1;
+}
+
 void SetModel(int m){
     model=m;
+    mem128=1; if(m==0) mem128=0;
     if(m==0){
         frameT=69888; lineT=224; paperT=14336; intLen=32; cpuHz=3500000.0;
         basicRom=8;
         LoadRom("roms/48.rom",8);
-        MakeContention();
-    } else {
+    } else if(m==1){
         frameT=70908; lineT=228; paperT=14362; intLen=36; cpuHz=3546900.0;
         basicRom=9;
         LoadRom("roms/128-0.rom",8);
         LoadRom("roms/128-1.rom",9);
-        MakeContention();
+    } else {
+        // the Pentagon 128 (libspectrum's timings): 320 lines of 224
+        // T-states, 3.584 MHz, so exactly 50 frames a second; the standard
+        // 128K ROMs stand in for the Pentagon's own
+        frameT=71680; lineT=224; paperT=17988; intLen=36; cpuHz=3584000.0;
+        basicRom=9;
+        LoadRom("roms/128-0.rom",8);
+        LoadRom("roms/128-1.rom",9);
+    }
+    MakeContention();
+    ayTick=cpuHz/2.0/8.0/48000.0;
+    betaVal=-1;
+    if(betaOk!=0){
+        if(m==0){ betaMask=0xfe00; betaVal=0x3c00; }
+        else { betaMask=0xff00; betaVal=0x3d00; }
     }
 }
 
@@ -238,6 +286,7 @@ void RenderLine(int y, int tl){
 // The byte the ULA is fetching at the current T-state (what an unattached
 // port returns on a real machine; some games sync to it).
 int FloatingBus(){
+    if(model==2) return 255;  // the Pentagon has no floating bus
     int t=zT-paperT;
     if(t<0) return 255;
     int line=t/lineT;
@@ -253,6 +302,7 @@ int FloatingBus(){
 }
 
 int PortIn(int port){
+    if(trdosIn!=0){ int r=BetaIn(port); if(r>=0) return r; }
     if((port&1)==0){
         LoaderDetect();
         TapeUpdate();
@@ -265,11 +315,12 @@ int PortIn(int port){
         return v;
     }
     if(joyKempston!=0) if((port&0xe0)==0) return kempston;
-    if(model==1) if((port&0xc002)==0xc000) return AyRead();
+    if(mem128!=0) if((port&0xc002)==0xc000) return AyRead();
     return FloatingBus();
 }
 
 void PortOut(int port, int v){
+    if(trdosIn!=0) BetaOut(port,v);
     if((port&1)==0){
         TapeUpdate();
         int nb=v&7;
@@ -279,7 +330,7 @@ void PortOut(int port, int v){
         if(e!=earOut){ earOut=e; micOut=m; SpeakerEvent(zT); }
         else if(m!=micOut){ micOut=m; SpeakerEvent(zT); }
     }
-    if(model==1){
+    if(mem128!=0){
         if((port&0x8002)==0){
             if(pagingLocked==0){
                 port7ffd=v;
@@ -296,6 +347,7 @@ void PortOut(int port, int v){
 void ResetMachine(){
     for(int i=0;i<8*16384;i++) mem[i]=0;
     port7ffd=0; pagingLocked=0;
+    trdosIn=0;
     MapPages();
     Z80Reset();
     zT=0; eiAt=-1; intEnd=0;
