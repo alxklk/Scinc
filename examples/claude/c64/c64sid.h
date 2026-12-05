@@ -48,8 +48,8 @@ float FloorF(float x){ int i=x; float f=i; if(f>x) f=f-1.0; return f; }
 int ratePer[16]={9,32,63,95,149,220,267,313,392,977,1954,3126,3907,11720,19532,31251};
 
 void SidReset(){
-    for(int i=0;i<32;i++){ sidReg[i]=0; sr_[i]=0; }
-    for(int v=0;v<3;v++){
+    for(int i=0;i<32;++i){ sidReg[i]=0; sr_[i]=0; }
+    for(int v=0;v<3;++v){
         vPh[v]=0.0; vInc[v]=0.0; vLfsr[v]=0x7ffff8; vNoise[v]=0;
         vEnv[v]=0; vState[v]=2; vRate[v]=0.0; vGate[v]=0; vWrap[v]=0;
     }
@@ -75,7 +75,7 @@ void R3Run(){
     float clocks=FloorF(a/1048576.0)-FloorF(r3Acc/1048576.0);
     int k=clocks;
     if(k>64) k=64;
-    for(int i=0;i<k;i++){
+    for(int i=0;i<k;++i){
         int b=((r3Lfsr>>22)^(r3Lfsr>>17))&1;
         r3Lfsr=((r3Lfsr<<1)|b)&0x7fffff;
     }
@@ -127,7 +127,7 @@ void SidWrite(int r, int v){
     sidReg[r]=v;
     if(sevN<NSEV){
         int c=cy; if(c>FRAMECY) c=FRAMECY;
-        sevC[sevN]=c; sevR[sevN]=r; sevV[sevN]=v; sevN++;
+        sevC[sevN]=c; sevR[sevN]=r; sevV[sevN]=v; ++sevN;
     }
 }
 
@@ -175,10 +175,10 @@ void EnvRun(int v, float cyc){
     int guard=0;
     while(vRate[v]>=per){
         vRate[v]=vRate[v]-per;
-        guard++;
+        ++guard;
         if(guard>8) { vRate[v]=0.0; break; }
         if(st==0){
-            vEnv[v]++;
+            ++vEnv[v];
             if(vEnv[v]>=255){ vEnv[v]=255; vState[v]=1; return; }
         } else if(st==1){
             int sus=(sr>>4)*17;
@@ -259,7 +259,7 @@ void OscStep(int v){
         int c1=p*16.0;
         int k=c1-c0;
         if(k>16) k=16;
-        for(int i=0;i<k;i++){
+        for(int i=0;i<k;++i){
             int l=vLfsr[v];
             int bb=((l>>22)^(l>>17))&1;
             vLfsr[v]=((l<<1)|bb)&0x7fffff;
@@ -295,8 +295,8 @@ void AudioFrame(int out){
     if(out==0){
         // no sound wanted (turbo): only the registers move on; the
         // envelopes jump to where the gates leave them
-        while(ei<sevN){ SidApply(sevR[ei],sevV[ei]); ei++; }
-        for(int v=0;v<3;v++){
+        while(ei<sevN){ SidApply(sevR[ei],sevV[ei]); ++ei; }
+        for(int v=0;v<3;++v){
             if(vState[v]==0){ vEnv[v]=255; vState[v]=1; }
             if(vState[v]==1){ int sus=(sr_[v*7+6]>>4)*17; if(vEnv[v]>sus) vEnv[v]=sus; }
             if(vState[v]==2) vEnv[v]=0;
@@ -311,13 +311,13 @@ void AudioFrame(int out){
         int changed=0;
         while(ei<sevN){
             if(sevC[ei]>sPos) break;
-            SidApply(sevR[ei],sevV[ei]); ei++;
+            SidApply(sevR[ei],sevV[ei]); ++ei;
             changed=1;
         }
         if(changed!=0) FilterParams();
-        for(int v=0;v<3;v++){ OscStep(v); EnvRun(v,tps); }
+        for(int v=0;v<3;++v){ OscStep(v); EnvRun(v,tps); }
         // hard sync: a voice restarts when its source wraps
-        for(int v=0;v<3;v++){
+        for(int v=0;v<3;++v){
             if((sr_[v*7+4]&2)==0) continue;
             int src=v-1; if(src<0) src=2;
             if(vWrap[src]!=0){
@@ -332,14 +332,14 @@ void AudioFrame(int out){
             float vol=(mode&15)/15.0;
             float fin=0.0;
             float dry=0.0;
-            for(int v=0;v<3;v++){
+            for(int v=0;v<3;++v){
                 float s=VoiceWave(v)*(vEnv[v]/255.0);
                 if(((filt>>v)&1)!=0) fin=fin+s;
                 else if(v!=2 || (mode&0x80)==0) dry=dry+s;
             }
             // the filter, twice per sample
             float fo=0.0;
-            for(int k=0;k<2;k++){
+            for(int k=0;k<2;++k){
                 float hp=fin-fLp-filtD*fBp;
                 fBp=fBp+filtF*hp;
                 fLp=fLp+filtF*fBp;
@@ -361,11 +361,11 @@ void AudioFrame(int out){
             y=y*volume;
             sbuf[n*2]=y;
             sbuf[n*2+1]=y;
-            n++;
+            ++n;
         }
         sPos=sPos+tps;
     }
-    while(ei<sevN){ SidApply(sevR[ei],sevV[ei]); ei++; }
+    while(ei<sevN){ SidApply(sevR[ei],sevV[ei]); ++ei; }
     sPos=sPos-ft;
     sevN=0;
     R3Run();

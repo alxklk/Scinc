@@ -85,7 +85,8 @@ Most games want the joystick in port 2, the default.
 `c64.cpp` opened through `../../html_server.py` runs as a page, with
 dropping, pasting, URLs and the file picker built in. Options go in the
 address: `c64.cpp?-b&https://.../game.d64`. It runs at 50 frames/s, using
-about a quarter of the time it has; turbo reaches about 7x real time.
+about a tenth of the time it has (Bubble Bobble's game: 1.7 ms a frame);
+turbo reaches about 11x real time.
 
 ## What is emulated
 
@@ -112,10 +113,12 @@ about a quarter of the time it has; turbo reaches about 7x real time.
   the timer outputs on port B, time of day clocks with alarms, the
   keyboard matrix and joysticks.
 
-Speed, natively on a fast core: Bubble Bobble's demo runs at 4.5x real
-time with sound and 6.5x in turbo (which skips sound); the BASIC prompt at
-11x. Lines whose contents didn't change since the last frame aren't
-redrawn.
+Speed in turbo, natively on a fast core (`-b` prints it): Bubble Bobble's
+game runs at 10.7x real time (1.8 ms a frame), its raster bar intro at
+8x, the BASIC prompt at 15x. Lines whose contents didn't change since the
+last frame aren't redrawn; on lines with sprites only the columns under
+them are, and colour changes outside the picture's width count from the
+line's start or end.
 
 ## Limits
 

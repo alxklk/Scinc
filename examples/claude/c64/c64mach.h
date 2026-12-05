@@ -54,9 +54,17 @@ void WrPort(int a, int v);
 // ---- the CPU's bus ---------------------------------------------------------------
 // (rmap is -1 for the I/O page; every other page's offset is 0 or more)
 #define CPU_READ(v,a) { int ra_=(a); if(cy>=stallFrom) Stall(); int rm_=rmap[ra_>>12]; if(rm_<0) v=IoRead(ra_); else v=mem[rm_+ra_]; }
+#define CPU_READV(v,a) { if(cy>=stallFrom) Stall(); int rm_=rmap[a>>12]; if(rm_<0) v=IoRead(a); else v=mem[rm_+a]; }
+// reads at the PC: the offset of its 4K page is kept while the PC stays in
+// it (fpPage -1: none; a page of I/O is never kept)
+int fpPage=-1;
+int fpBase=0;
+#define CPU_FETCH(v) { if(cy>=stallFrom) Stall(); if((rPC>>12)==fpPage) v=mem[fpBase+rPC]; else { int rm_=rmap[rPC>>12]; if(rm_<0) v=IoRead(rPC); else { fpPage=rPC>>12; fpBase=rm_; v=mem[rm_+rPC]; } } }
 #define CPU_READZ(v,a) { if(cy>=stallFrom) Stall(); v=mem[a]; }
 #define CPU_WRITEZ(a,v) { int wa_=(a); int wv_=(v); if(wa_<2) WrPort(wa_,wv_); else mem[wa_]=wv_; }
 #define CPU_WRITES(a,v) mem[a]=(v);
+#define CPU_WRITEZV(a,v) { if(a<2) WrPort(a,v); else mem[a]=v; }
+#define CPU_WRITEV(a,v) { if(a<2) WrPort(a,v); else if(wio[a>>12]!=0) IoWrite(a,v); else mem[a]=v; }
 #define CPU_WRITE(a,v) { int wa_=(a); int wv_=(v); if(wa_<2) WrPort(wa_,wv_); else if(wio[wa_>>12]!=0) IoWrite(wa_,wv_); else mem[wa_]=wv_; }
 int TrapLoad();
 int TrapSave();
@@ -78,7 +86,8 @@ void MapMemory(){
     int exrom=1;
     int game=1;
     if(cartOn!=0){ exrom=cartExrom; game=cartGame; }
-    for(int p=0;p<16;p++){ rmap[p]=0; rio[p]=0; wio[p]=0; }
+    for(int p=0;p<16;++p){ rmap[p]=0; rio[p]=0; wio[p]=0; }
+    fpPage=-1;
     int ultimax=0;
     if(game==0) if(exrom==1) ultimax=1;
     if(ultimax!=0){
@@ -136,6 +145,7 @@ void SidWrite(int r, int v);
 void SetIrqAt(int bit, int on, int t){
     int was=irqLine;
     if(on!=0) irqLine=irqLine|bit; else irqLine=irqLine&(~bit);
+    pend=1;
     if(was==0) if(irqLine!=0) irqAt=t;
 }
 
@@ -145,7 +155,7 @@ int nmiLevel=0;           // bits: 1 CIA 2, 2 RESTORE
 void SetNmiAt(int bit, int on, int t){
     int was=nmiLevel;
     if(on!=0) nmiLevel=nmiLevel|bit; else nmiLevel=nmiLevel&(~bit);
-    if(was==0) if(nmiLevel!=0){ nmiPend=1; nmiAt=t; }   // edge triggered
+    if(was==0) if(nmiLevel!=0){ nmiPend=1; nmiAt=t; pend=1; }   // edge triggered
 }
 
 void SetNmi(int bit, int on){ SetNmiAt(bit,on,cy); }
@@ -190,7 +200,7 @@ int joy2=0;
 int joy2low=0;            // joystick 2 pulls port A low: it also selects key columns
 
 void CiaReset(){
-    for(int c=0;c<2;c++){
+    for(int c=0;c<2;++c){
         cTA[c]=0xffff; cTB[c]=0xffff; cLA[c]=0xffff; cLB[c]=0xffff;
         cCRA[c]=0; cCRB[c]=0; cIcr[c]=0; cMask[c]=0; cLast[c]=cy;
         cPra[c]=0xff; cPrb[c]=0xff; cDdra[c]=0; cDdrb[c]=0;
@@ -198,7 +208,7 @@ void CiaReset(){
         cHoldA[c]=0; cHoldB[c]=0; cIrqOn[c]=0; cIrqAt[c]=0;
         cTogA[c]=1; cTogB[c]=1; cUA[c]=-100; cUB[c]=-100;
     }
-    for(int i=0;i<8;i++){ cTod[i]=0; todLatch[i]=0; todAlarm[i]=0; }
+    for(int i=0;i<8;++i){ cTod[i]=0; todLatch[i]=0; todAlarm[i]=0; }
     cTod[3]=1; cTod[7]=1;     // 1:00:00.0 AM after a reset
 }
 
@@ -294,7 +304,7 @@ void CiaRun(int c, int t){
 // the next cycle at which a timer whose interrupt is enabled underflows
 int CiaNext(){
     int best=cy+100000;
-    for(int c=0;c<2;c++){
+    for(int c=0;c<2;++c){
         if((cMask[c]&3)==0) continue;          // nobody listens
         int fa=cLast[c]; if(cHoldA[c]>fa) fa=cHoldA[c];
         int fb=cLast[c]; if(cHoldB[c]>fb) fb=cHoldB[c];
@@ -312,9 +322,9 @@ int UnBcd(int v){ return (v>>4)*10+(v&15); }
 
 // time of day: once a frame, 10ths counted from 50 Hz (5 frames = 0.1 s)
 void TodFrame(){
-    for(int c=0;c<2;c++){
+    for(int c=0;c<2;++c){
         if(todStopped[c]!=0) continue;
-        todFrame[c]++;
+        ++todFrame[c];
         if(todFrame[c]<5) continue;
         todFrame[c]=0;
         int b=c*4;
@@ -330,7 +340,7 @@ void TodFrame(){
                     int h=cTod[b+3]&0x1f;
                     int pm=cTod[b+3]&0x80;
                     int hv=UnBcd(h);
-                    hv++;
+                    ++hv;
                     if(hv==12) pm=pm^0x80;
                     if(hv==13) hv=1;
                     cTod[b+3]=Bcd(hv)|pm;
@@ -348,17 +358,17 @@ void TodFrame(){
 // (port A), and the other way round
 int KeyRows(int colsLow){
     int rows=0;
-    for(int c=0;c<8;c++){
+    for(int c=0;c<8;++c){
         if(((colsLow>>c)&1)==0) continue;
-        for(int r=0;r<8;r++) if(keyDown[c*8+r]!=0) rows=rows|(1<<r);
+        for(int r=0;r<8;++r) if(keyDown[c*8+r]!=0) rows=rows|(1<<r);
     }
     return rows;
 }
 
 int KeyCols(int rowsLow){
     int cols=0;
-    for(int c=0;c<8;c++)
-        for(int r=0;r<8;r++)
+    for(int c=0;c<8;++c)
+        for(int r=0;r<8;++r)
             if(keyDown[c*8+r]!=0) if(((rowsLow>>r)&1)!=0) cols=cols|(1<<c);
     return cols;
 }
@@ -409,7 +419,7 @@ int CiaRead(int c, int r){
     if(r>=8) if(r<=11){
         int b=c*4;
         int i=r-8;
-        if(r==11){ for(int k=0;k<4;k++) todLatch[b+k]=cTod[b+k]; todLatched[c]=1; }
+        if(r==11){ for(int k=0;k<4;++k) todLatch[b+k]=cTod[b+k]; todLatched[c]=1; }
         int v=cTod[b+i];
         if(todLatched[c]!=0) v=todLatch[b+i];
         if(r==8) todLatched[c]=0;
@@ -540,9 +550,9 @@ int CartRead(int a){
 void Stall(){
     while(stI<stN){
         if(cy<stB[stI]) break;
-        stI++;
+        ++stI;
     }
-    if(stI<stN) if(cy>=stA[stI]){ cy=stB[stI]; stI++; }
+    if(stI<stN) if(cy>=stA[stI]){ cy=stB[stI]; ++stI; }
     stallFrom=1000000;
     if(stI<stN) stallFrom=stA[stI];
 }
@@ -557,7 +567,7 @@ int LoadRom(char* name, int o, int n){
     int got=fread((void*)romBuf,1,n,f);
     fclose(f);
     if(got!=n) return 0;
-    for(int i=0;i<n;i++){ int b=romBuf[i]; mem[o+i]=b&255; }
+    for(int i=0;i<n;++i){ int b=romBuf[i]; mem[o+i]=b&255; }
     return 1;
 }
 
@@ -584,8 +594,8 @@ void SidReset();
 
 void ClearRam(){
     // the usual power-on pattern: 64 bytes of 0, 64 of FF, ...
-    for(int i=0;i<65536;i++){ if((i&64)!=0) mem[i]=0xff; else mem[i]=0; }
-    for(int i=0;i<1024;i++) colram[i]=(i*7)&15;
+    for(int i=0;i<65536;++i){ if((i&64)!=0) mem[i]=0xff; else mem[i]=0; }
+    for(int i=0;i<1024;++i) colram[i]=(i*7)&15;
 }
 
 void ResetMachine(){
@@ -599,15 +609,16 @@ void ResetMachine(){
     SidReset();
     irqLine=0; nmiLevel=0; nmiPend=0;
     stN=0; stI=0; stallFrom=1000000;
-    for(int i=0;i<64;i++) keyDown[i]=0;
+    for(int i=0;i<64;++i) keyDown[i]=0;
     CpuReset();
 }
 
 void InitMachine(){
-    for(int p=0;p<16;p++){ rmap[p]=0; rio[p]=0; wio[p]=0; }
-    for(int i=0;i<64;i++){ cartLo[i]=-1; cartHi[i]=-1; }
-    for(int i=0;i<610304;i++) mem[i]=0;
-    for(int i=0;i<8;i++){ stA[i]=0; stB[i]=0; }
+    for(int p=0;p<16;++p){ rmap[p]=0; rio[p]=0; wio[p]=0; }
+    fpPage=-1;
+    for(int i=0;i<64;++i){ cartLo[i]=-1; cartHi[i]=-1; }
+    for(int i=0;i<610304;++i) mem[i]=0;
+    for(int i=0;i<8;++i){ stA[i]=0; stB[i]=0; }
     CpuClear();
     ClearRam();
 }

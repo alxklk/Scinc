@@ -31,8 +31,11 @@ int denLatch=0;           // DEN was set in line $30
 int vborder=1;
 int vmLine[40];           // the video matrix row fetched on the bad line
 int clLine[40];           // and its colour RAM
+int vm8[40];              // vmLine*8, the offset of each character's bytes
+int clK[40];              // clLine<<8: in text modes the line cache keeps b|clK
 
 int sDma[8];              // sprite DMA on
+int sDmaMask=0;           // the same as bits
 int sMcb[8];              // MCBASE
 int sExp[8];              // the Y expansion flip-flop
 int sscoll=0;             // $D01E, $D01F
@@ -46,6 +49,7 @@ int evV[512];
 int evN=0;
 int brdLine=0;            // the colours at the start of the line
 int bgLine=0;
+int evCur[2];             // the border and background colour after the events so far
 
 int fgl[400];             // foreground pixels of the line (sprite priority)
 int sprm[400];            // sprites on each pixel (collisions)
@@ -64,8 +68,8 @@ void InitLineCache();
 void InitScreen(){
     InitPalette();
     scr=(int*)malloc(SW*SH*4);
-    for(int i=0;i<SW*SH;i++) scr[i]=0xff000000;
-    for(int i=0;i<400;i++){ fgl[i]=0; sprm[i]=0; }
+    for(int i=0;i<SW*SH;++i) scr[i]=0xff000000;
+    for(int i=0;i<400;++i){ fgl[i]=0; sprm[i]=0; }
     InitLineCache();
 }
 
@@ -80,18 +84,19 @@ void VicIrqOut(){
 int dbgIrq=0;
 int dbgBrd=0;
 void VicIrq(int bit){
-    if(bit==1) dbgIrq++;
+    if(bit==1) ++dbgIrq;
     irqFlags=irqFlags|bit;
     VicIrqOut();
 }
 
 void VicReset(){
-    for(int i=0;i<64;i++) vic[i]=0;
+    for(int i=0;i<64;++i) vic[i]=0;
     irqFlags=0; irqMask=0; rasterCmp=0; cmpDone=-1;
     vcBase=0; vc=0; rc=0; display=0; badline=0; denLatch=0; vborder=1;
-    for(int i=0;i<40;i++){ vmLine[i]=0; clLine[i]=0; }
-    for(int i=0;i<8;i++){ sDma[i]=0; sMcb[i]=0; sExp[i]=1; }
-    sscoll=0; sbcoll=0; evN=0; brdLine=0; bgLine=0;
+    for(int i=0;i<40;++i){ vmLine[i]=0; clLine[i]=0; vm8[i]=0; clK[i]=0; }
+    for(int i=0;i<8;++i){ sDma[i]=0; sMcb[i]=0; sExp[i]=1; }
+    sDmaMask=0;
+    sscoll=0; sbcoll=0; evN=0; brdLine=0; bgLine=0; evCur[0]=0; evCur[1]=0;
 }
 
 // the byte at a in the VIC's 16K: RAM, or the character ROM at $1000-$1FFF
@@ -134,10 +139,14 @@ void SortStalls();
 void VicWrite(int r, int v){
     if(r>0x2e) return;
     if(r==0x20 || r==0x21){
-        dbgBrd++;
-        int c=cy-lineCy;
-        if(evN<512){ evC[evN]=c; evR[evN]=r-0x20; evV[evN]=v&15; evN++; }
+        ++dbgBrd;
         vic[r]=v;
+        int rr=r-0x20;
+        // a write of the colour already shown changes nothing on screen
+        if(evCur[rr]==(v&15)) return;
+        evCur[rr]=v&15;
+        int c=cy-lineCy;
+        if(evN<512){ evC[evN]=c; evR[evN]=rr; evV[evN]=v&15; ++evN; }
         return;
     }
     if(r==0x19){ irqFlags=irqFlags&(~v)&15; VicIrqOut(); return; }
@@ -170,12 +179,12 @@ void VicWrite(int r, int v){
 void AddStall(int a, int b){
     if(b<=a) return;
     if(stN>=16) return;
-    stA[stN]=a; stB[stN]=b; stN++;
+    stA[stN]=a; stB[stN]=b; ++stN;
 }
 
 // sorts and merges the intervals from stI on
 void SortStalls(){
-    for(int i=stI+1;i<stN;i++){
+    for(int i=stI+1;i<stN;++i){
         int a=stA[i]; int b=stB[i];
         int j=i-1;
         while(j>=stI){
@@ -185,9 +194,9 @@ void SortStalls(){
         stA[j+1]=a; stB[j+1]=b;
     }
     int n=stI;
-    for(int i=stI;i<stN;i++){
+    for(int i=stI;i<stN;++i){
         if(n>stI) if(stA[i]<=stB[n-1]){ if(stB[i]>stB[n-1]) stB[n-1]=stB[i]; continue; }
-        stA[n]=stA[i]; stB[n]=stB[i]; n++;
+        stA[n]=stA[i]; stB[n]=stB[i]; ++n;
     }
     stN=n;
     stallFrom=1000000;
@@ -223,7 +232,7 @@ void VicLineStart(int l){
     // cycles (with 3 before, when BA goes low)
     stN=0; stI=0;
     if(badline!=0) AddStall(lineCy+12,lineCy+55);
-    for(int n=0;n<8;n++){
+    if(sDmaMask!=0) for(int n=0;n<8;++n){
         if(sDma[n]==0) continue;
         int p=58+2*n;
         if(n>=3) p=2*n-5;
@@ -241,30 +250,39 @@ void VicLineStart(int l){
 // sprite x 24, screen x 32)
 int CycleX(int c){ return (c-13)*8; }
 
+// scr[p..e) in colour c, 8 pixels a step
+void Fill(int p, int e, int c){
+    while(p+8<=e){
+        scr[p]=c; scr[p+1]=c; scr[p+2]=c; scr[p+3]=c;
+        scr[p+4]=c; scr[p+5]=c; scr[p+6]=c; scr[p+7]=c;
+        p=p+8;
+    }
+    while(p<e){ scr[p]=c; ++p; }
+}
+
 // border colour across [x0,x1) of row o, from the events of the line
 void FillBorder(int o, int x0, int x1){
     if(x1<=x0) return;
     int col=brdLine;
     int x=x0;
-    for(int i=0;i<evN;i++){
+    for(int i=0;i<evN;++i){
         if(evR[i]!=0) continue;
         if(evC[i]>=LINECY) break;
         int ex=CycleX(evC[i]);
         if(ex<=x){ col=evV[i]; continue; }
         if(ex>=x1) break;
-        int c=pal[col];
-        while(x<ex){ scr[o+x]=c; x++; }
+        Fill(o+x,o+ex,pal[col]);
+        x=ex;
         col=evV[i];
     }
-    int c=pal[col];
-    while(x<x1){ scr[o+x]=c; x++; }
+    Fill(o+x,o+x1,pal[col]);
 }
 
 // background pixels drawn as pal[16] get the colour $D021 had at their x
 void FillBackground(int o){
     int col=bgLine;
     int x=0;
-    for(int i=0;i<=evN;i++){
+    for(int i=0;i<=evN;++i){
         int ex=SW;
         int nc=col;
         if(i<evN){
@@ -274,7 +292,7 @@ void FillBackground(int o){
         }
         if(ex>SW) ex=SW;
         int c=pal[col];
-        while(x<ex){ if(scr[o+x]==0x01020304) scr[o+x]=c; x++; }
+        while(x<ex){ if(scr[o+x]==0x01020304) scr[o+x]=c; ++x; }
         col=nc;
         if(x>=SW) break;
     }
@@ -285,21 +303,34 @@ int bgEvents=0;           // $D021 changes inside this line
 // ---- the line cache ---------------------------------------------------------------
 // What each column of a shown line was drawn from: its graphics byte and
 // its colours. A column whose inputs are the same as last frame is not
-// drawn again. Lines with sprites, background colour changes inside the
-// line, or the idle state are drawn whole and not kept.
+// drawn again. Lines with background colour changes inside the line, or
+// the idle state, are drawn whole and not kept. On lines with sprites only
+// the columns under this frame's or the last frame's sprites are drawn
+// again (spLo, spHi: the last frame's sprite pixels of each line).
 int lcValid[SH];
+int spLo[SH];
+int spHi[SH];
+int dirtyLo=0;            // this line's pixels to draw again: [dirtyLo,dirtyHi)
+int dirtyHi=0;
 int lcKey[SH];
 int lcB[10880];           // SH*40
 int lcC[10880];
 int lbKey[SH];            // the side borders: colour and width, -1 = draw
 
 void InitLineCache(){
-    for(int i=0;i<SH;i++){ lcValid[i]=0; lcKey[i]=0; lbKey[i]=-1; }
-    for(int i=0;i<10880;i++){ lcB[i]=0; lcC[i]=0; }
+    for(int i=0;i<SH;++i){ lcValid[i]=0; lcKey[i]=0; lbKey[i]=-1; spLo[i]=0; spHi[i]=0; }
+    for(int i=0;i<10880;++i){ lcB[i]=0; lcC[i]=0; }
 }
 
 // 8 hires pixels at p, and the foreground flags when sprites need them
 void Draw8(int p, int x, int b, int fg, int bg, int spr){
+    if(b==0){
+        // all background, the most common byte
+        scr[p]=bg; scr[p+1]=bg; scr[p+2]=bg; scr[p+3]=bg;
+        scr[p+4]=bg; scr[p+5]=bg; scr[p+6]=bg; scr[p+7]=bg;
+        if(spr!=0){ fgl[x]=0; fgl[x+1]=0; fgl[x+2]=0; fgl[x+3]=0; fgl[x+4]=0; fgl[x+5]=0; fgl[x+6]=0; fgl[x+7]=0; }
+        return;
+    }
     if((b&128)!=0) scr[p]=fg; else scr[p]=bg;
     if((b&64)!=0) scr[p+1]=fg; else scr[p+1]=bg;
     if((b&32)!=0) scr[p+2]=fg; else scr[p+2]=bg;
@@ -308,11 +339,20 @@ void Draw8(int p, int x, int b, int fg, int bg, int spr){
     if((b&4)!=0) scr[p+5]=fg; else scr[p+5]=bg;
     if((b&2)!=0) scr[p+6]=fg; else scr[p+6]=bg;
     if((b&1)!=0) scr[p+7]=fg; else scr[p+7]=bg;
-    if(spr!=0) for(int k=0;k<8;k++) fgl[x+k]=(b>>(7-k))&1;
+    if(spr!=0){
+        fgl[x]=(b>>7)&1; fgl[x+1]=(b>>6)&1; fgl[x+2]=(b>>5)&1; fgl[x+3]=(b>>4)&1;
+        fgl[x+4]=(b>>3)&1; fgl[x+5]=(b>>2)&1; fgl[x+6]=(b>>1)&1; fgl[x+7]=b&1;
+    }
 }
 
 // 4 multicolour pixels (each 2 wide): 00 c0, 01 c1, 10 c2, 11 c3
 void Draw4(int p, int x, int b, int c0, int c1, int c2, int c3, int spr){
+    if(b==0){
+        scr[p]=c0; scr[p+1]=c0; scr[p+2]=c0; scr[p+3]=c0;
+        scr[p+4]=c0; scr[p+5]=c0; scr[p+6]=c0; scr[p+7]=c0;
+        if(spr!=0){ fgl[x]=0; fgl[x+1]=0; fgl[x+2]=0; fgl[x+3]=0; fgl[x+4]=0; fgl[x+5]=0; fgl[x+6]=0; fgl[x+7]=0; }
+        return;
+    }
     for(int k=6;k>=0;k=k-2){
         int v=(b>>k)&3;
         int c=c0;
@@ -330,16 +370,17 @@ void DrawText(int o, int x, int col, int ci, int cbase, int mode, int b0, int b1
     while(col<40){
         int k=ci+col;
         int cr=clLine[col];
-        int b=mem[cbase+vmLine[col]*8];
-        if(lcB[k]!=b || lcC[k]!=cr){
-            lcB[k]=b; lcC[k]=cr;
+        int b=mem[cbase+vm8[col]];
+        int bc=b|clK[col];
+        if(lcB[k]!=bc){
+            lcB[k]=bc;
             if(col==0 || col==39) drawnEdge=1;
             if(mode==1 && (cr&8)!=0) Draw4(o+x,x,b,b0,b1,b2,pal[cr&7],sprites);
             else if(mode==1) Draw8(o+x,x,b,pal[cr&7],b0,sprites);
             else Draw8(o+x,x,b,pal[cr],b0,sprites);
         }
         x=x+8;
-        col++;
+        ++col;
     }
 }
 
@@ -363,30 +404,40 @@ void DrawGraphics(int o, int y, int sprites){
     int full=0;
     if(lcValid[y]==0) full=1;
     if(lcKey[y]!=key) full=1;
-    if(sprites!=0) full=1;
     if(bgEvents!=0) full=1;
     if(display==0) full=1;
     if(mode>=5) full=1;
     lcKey[y]=key;
     lcValid[y]=1;
-    if(sprites!=0 || bgEvents!=0 || display==0 || mode>=5) lcValid[y]=0;
+    if(bgEvents!=0 || display==0 || mode>=5) lcValid[y]=0;
     drawnEdge=full;
     int x=32;
-    if(full!=0) for(int i=0;i<xs;i++){ scr[o+x]=b0; if(sprites!=0) fgl[x]=0; x++; }
-    else x=32+xs;
     int ci=y*40;
+    if(full==0) if(dirtyHi>dirtyLo){
+        // the columns under sprites, then and now, are drawn again
+        int c0=0;
+        if(dirtyLo>32+xs) c0=(dirtyLo-32-xs)>>3;
+        int c1=(dirtyHi-1-32-xs)>>3;
+        if(dirtyHi<=32+xs) c1=-1;
+        if(c1>39) c1=39;
+        for(int c=c0;c<=c1;++c) lcB[ci+c]=-1;
+        if(dirtyLo<32+xs) full=2;     // and the scroll's pixels before them
+    }
+    if(full!=0) for(int i=0;i<xs;++i){ scr[o+x]=b0; if(sprites!=0) fgl[x]=0; ++x; }
+    else x=32+xs;
+    if(full==2) full=0;
     if(display==0){
         // idle: the last byte of the bank, as foreground in black
         int a=0x3fff; if(ecm!=0) a=0x39ff;
         int b=VicMem(a);
         if(mode>=5) b=0;
-        for(int col=0;col<40;col++){ Draw8(o+x,x,b,pal[0],b0,sprites); x=x+8; }
+        for(int col=0;col<40;++col){ Draw8(o+x,x,b,pal[0],b0,sprites); x=x+8; }
         return;
     }
     if(mode>=5){
         // the invalid modes (ECM with BMM or MCM): black, but still
         // foreground for the sprites
-        for(int col=0;col<40;col++){ Draw8(o+x,x,0,pal[0],pal[0],sprites); x=x+8; }
+        for(int col=0;col<40;++col){ Draw8(o+x,x,0,pal[0],pal[0],sprites); x=x+8; }
         return;
     }
     if(mode==0 || mode==1 || mode==4){
@@ -398,18 +449,17 @@ void DrawGraphics(int o, int y, int sprites){
         if(full==0) if(mode!=4){
             // the usual case: find the first column that changed
             int col=0;
+            int k=ci;
             while(col<40){
-                int k=ci+col;
-                if(lcB[k]!=mem[cbase+vmLine[col]*8]) break;
-                if(lcC[k]!=clLine[col]) break;
-                col++;
+                if(lcB[k]!=(mem[cbase+vm8[col]]|clK[col])) break;
+                ++col; ++k;
             }
             if(col==40) return;
             x=32+xs+col*8;
             DrawText(o,x,col,ci,cbase,mode,b0,b1,b2,b3,sprites);
             return;
         }
-        for(int col=0;col<40;col++){
+        for(int col=0;col<40;++col){
             int ch=vmLine[col];
             int cr=clLine[col];
             int e=0;
@@ -417,7 +467,8 @@ void DrawGraphics(int o, int y, int sprites){
             int b=mem[cbase+ch*8];
             int cc=cr|(e<<4);
             if(full==0) if(lcB[ci+col]==b) if(lcC[ci+col]==cc){ x=x+8; continue; }
-            lcB[ci+col]=b; lcC[ci+col]=cc;
+            if(mode==4){ lcB[ci+col]=b; lcC[ci+col]=cc; }
+            else lcB[ci+col]=b|(cr<<8);     // the text modes' key (see DrawText)
             if(col==0 || col==39) drawnEdge=1;
             if(mode==1) if((cr&8)!=0){ Draw4(o+x,x,b,b0,b1,b2,pal[cr&7],sprites); x=x+8; continue; }
             int bg=b0;
@@ -431,7 +482,7 @@ void DrawGraphics(int o, int y, int sprites){
     }
     // bitmaps
     int bb=(vic[0x18]&8)<<10;
-    for(int col=0;col<40;col++){
+    for(int col=0;col<40;++col){
         int a=bb+((vc+col)&1023)*8+rc;
         int b=0;
         if((vicBank&1)==0) if((a&0x3000)==0x1000) b=mem[O_CHAR+(a&0xfff)]; else b=mem[bank+a];
@@ -468,14 +519,14 @@ void DrawSprites(int o){
             int w=1; if(xe!=0) w=2;
             int bit=1<<n;
             if(x<lo) lo=x;
-            for(int p=0;p<24;p++){
+            for(int p=0;p<24;++p){
                 int c=0;
                 int on=0;
                 if(mc!=0){
                     int v=(bits>>(22-(p&0xfe)))&3;
                     if(v!=0){ on=1; if(v==1) c=m0; else if(v==2) c=col; else c=m1; }
                 } else if(((bits>>(23-p))&1)!=0){ on=1; c=col; }
-                for(int k=0;k<w;k++){
+                for(int k=0;k<w;++k){
                     int px=x+p*w+k;
                     if(on!=0) if(px>=0) if(px<SW){
                         sprm[px]=sprm[px]|bit;
@@ -491,7 +542,7 @@ void DrawSprites(int o){
     // sprite to sprite collisions
     int was=sscoll;
     if(lo<0) lo=0;
-    for(int x=lo;x<hi;x++){
+    for(int x=lo;x<hi;++x){
         int m=sprm[x];
         if(m!=0){ if((m&(m-1))!=0) sscoll=sscoll|m; sprm[x]=0; }
     }
@@ -502,10 +553,12 @@ void DrawSprites(int o){
 void VicLineEnd(int l){
     if(badline!=0){
         int vm=(vic[0x18]&0xf0)<<6;
-        for(int i=0;i<40;i++){
+        for(int i=0;i<40;++i){
             int a=(vc+i)&1023;
-            vmLine[i]=VicMem(vm+a);
-            clLine[i]=colram[a];
+            int ch=VicMem(vm+a);
+            int cr=colram[a];
+            vmLine[i]=ch; clLine[i]=cr;
+            vm8[i]=ch*8; clK[i]=cr<<8;
         }
     }
     int vis=0;
@@ -515,7 +568,20 @@ void VicLineEnd(int l){
         int o=y*SW;
         bgEvents=0;
         int brdEvents=0;
-        for(int i=0;i<evN;i++) if(evC[i]<LINECY){ if(evR[i]==1) bgEvents=1; else brdEvents=1; }
+        // A change left of what it can colour (the border's x 0, the
+        // background's x 32) counts from the line's start, and one right of
+        // it (SW, 352) only from the next line: neither needs the line
+        // coloured in parts. Those at the start are taken out (evR -1).
+        for(int i=0;i<evN;++i) if(evC[i]<LINECY){
+            int ex=CycleX(evC[i]);
+            if(evR[i]==1){
+                if(ex<=32){ bgLine=evV[i]; evR[i]=-1; }
+                else if(ex<352) bgEvents=1;
+            } else if(evR[i]==0){
+                if(ex<=0){ brdLine=evV[i]; evR[i]=-1; }
+                else if(ex<SW) brdEvents=1;
+            }
+        }
         int csel=(vic[0x16]>>3)&1;
         int bkey=brdLine|(csel<<4)|(vborder<<5);
         if(brdEvents!=0) bkey=-1;
@@ -523,9 +589,30 @@ void VicLineEnd(int l){
             if(bkey<0 || bkey!=lbKey[y]) FillBorder(o,0,SW);
             lbKey[y]=bkey;
             lcValid[y]=0;
+            spLo[y]=0; spHi[y]=0;
         } else {
             int spr=0;
-            for(int n=0;n<8;n++) if(sDma[n]!=0) spr=1;
+            // the pixels this line's sprites cover
+            int sl=SW; int sh=0;
+            for(int n=0;n<8;++n) if(sDma[n]!=0){
+                spr=1;
+                int sx=vic[n*2]|(((vic[0x10]>>n)&1)<<8);
+                if(sx>=0x1f8) sx=sx-504;
+                int w=24; if(((vic[0x1d]>>n)&1)!=0) w=48;
+                if(sx+8<sl) sl=sx+8;
+                if(sx+8+w>sh) sh=sx+8+w;
+            }
+            if(sl<0) sl=0;
+            if(sh>SW) sh=SW;
+            int hadSpr=0;
+            if(spHi[y]>spLo[y]) hadSpr=1;
+            dirtyLo=sl; dirtyHi=sh;
+            if(hadSpr!=0){
+                if(spr==0){ dirtyLo=spLo[y]; dirtyHi=spHi[y]; }
+                else { if(spLo[y]<dirtyLo) dirtyLo=spLo[y]; if(spHi[y]>dirtyHi) dirtyHi=spHi[y]; }
+            }
+            if(spr==0){ sl=0; sh=0; }
+            spLo[y]=sl; spHi[y]=sh;
             int wasb=sbcoll;
             DrawGraphics(o,y,spr);
             if(bgEvents!=0) FillBackground(o);
@@ -534,7 +621,7 @@ void VicLineEnd(int l){
                 if(wasb==0) if(sbcoll!=0) VicIrq(2);
             }
             // the side borders: 40 columns 24-343, 38 columns 31-334
-            if(bkey<0 || bkey!=lbKey[y] || drawnEdge!=0 || spr!=0){
+            if(bkey<0 || bkey!=lbKey[y] || drawnEdge!=0 || spr!=0 || hadSpr!=0){
                 if(csel!=0){ FillBorder(o,0,32); FillBorder(o,352,SW); }
                 else { FillBorder(o,0,39); FillBorder(o,343,SW); }
             }
@@ -544,10 +631,10 @@ void VicLineEnd(int l){
     // the colours the next line starts with; events past the line's end
     // (the CPU ran a few cycles over) move to it
     int k=0;
-    for(int i=0;i<evN;i++){
+    for(int i=0;i<evN;++i){
         if(evC[i]<LINECY){
-            if(evR[i]==0) brdLine=evV[i]; else bgLine=evV[i];
-        } else { evC[k]=evC[i]-LINECY; evR[k]=evR[i]; evV[k]=evV[i]; k++; }
+            if(evR[i]==0) brdLine=evV[i]; else if(evR[i]==1) bgLine=evV[i];
+        } else { evC[k]=evC[i]-LINECY; evR[k]=evR[i]; evV[k]=evV[i]; ++k; }
     }
     evN=k;
     // the row counters
@@ -557,21 +644,32 @@ void VicLineEnd(int l){
     if(display!=0) rc=(rc+1)&7;
     // the sprites: the ones shown move to their next row, then DMA starts
     // for those whose Y is this line
-    if(vic[0x15]==0){
-        int any=0;
-        for(int n=0;n<8;n++) any=any|sDma[n];
-        if(any==0) return;
-    }
-    for(int n=0;n<8;n++){
-        int ye=(vic[0x17]>>n)&1;
+    // (the sprites shown move on; then those enabled whose Y is this line
+    // start: one test each, as most lines start none)
+    if(sDmaMask!=0) for(int n=0;n<8;++n){
         if(sDma[n]!=0){
+            int ye=(vic[0x17]>>n)&1;
             if(ye==0 || sExp[n]!=0) sMcb[n]=sMcb[n]+3;
             if(ye!=0) sExp[n]=1-sExp[n]; else sExp[n]=1;
-            if(sMcb[n]>=63) sDma[n]=0;
-        }
-        if(sDma[n]==0) if(((vic[0x15]>>n)&1)!=0) if(vic[1+n*2]==(l&255)){
-            sDma[n]=1; sMcb[n]=0; sExp[n]=0;
-            if(ye==0) sExp[n]=1;
+            if(sMcb[n]>=63){ sDma[n]=0; sDmaMask=sDmaMask&(~(1<<n)); }
         }
     }
+    int st=vic[0x15]&(~sDmaMask);
+    if(st==0) return;
+    int ll=l&255;
+    int start=0;
+    if((st&1)!=0) if(vic[1]==ll) start=start|1;
+    if((st&2)!=0) if(vic[3]==ll) start=start|2;
+    if((st&4)!=0) if(vic[5]==ll) start=start|4;
+    if((st&8)!=0) if(vic[7]==ll) start=start|8;
+    if((st&16)!=0) if(vic[9]==ll) start=start|16;
+    if((st&32)!=0) if(vic[11]==ll) start=start|32;
+    if((st&64)!=0) if(vic[13]==ll) start=start|64;
+    if((st&128)!=0) if(vic[15]==ll) start=start|128;
+    if(start==0) return;
+    for(int n=0;n<8;++n) if(((start>>n)&1)!=0){
+        sDma[n]=1; sMcb[n]=0; sExp[n]=0;
+        if(((vic[0x17]>>n)&1)==0) sExp[n]=1;
+    }
+    sDmaMask=sDmaMask|start;
 }

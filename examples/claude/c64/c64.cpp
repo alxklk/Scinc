@@ -81,7 +81,7 @@ char* keyMap="drxgabcy3WA4ZSEl5RD6CFTX7YG8BHUV9IJ0MKON+PL-.:@,p*;hs=u/1kt2 mQq";
 #define K_STOP 63
 
 int KeyOf(int c){
-    for(int i=0;i<64;i++){ int k=keyMap[i]; if(k==c) return i; }
+    for(int i=0;i<64;++i){ int k=keyMap[i]; if(k==c) return i; }
     return -1;
 }
 
@@ -100,7 +100,7 @@ int injCur=-1;
 int joyMode=0;            // 0 port 2, 1 port 1, 2 cursor keys
 
 void InitKeys(){
-    for(int i=0;i<32;i++){ held[i]=0; heldShiftDigit[i]=0; }
+    for(int i=0;i<32;++i){ held[i]=0; heldShiftDigit[i]=0; }
 }
 
 void Press(int k){
@@ -125,9 +125,9 @@ int ChordOf(int c){
     if(c=='\n'){ Inject(K_RETURN,-1); return 1; }
     char* sh="!\"#$%&'()<>?[]";
     char* on="123456789,./:;";
-    for(int i=0;i<14;i++){ int s=sh[i]; if(s==c){ int o=on[i]; Inject(KeyOf(o),K_LSHIFT); return 1; } }
+    for(int i=0;i<14;++i){ int s=sh[i]; if(s==c){ int o=on[i]; Inject(KeyOf(o),K_LSHIFT); return 1; } }
     char* di="+-.:@,*;=/";
-    for(int i=0;i<10;i++){ int s=di[i]; if(s==c){ Inject(KeyOf(c),-1); return 1; } }
+    for(int i=0;i<10;++i){ int s=di[i]; if(s==c){ Inject(KeyOf(c),-1); return 1; } }
     if(c=='^'){ Inject(KeyOf('u'),-1); return 1; }
     if(c=='_'){ Inject(KeyOf('k'),-1); return 1; }
     if(c=='\\'){ Inject(KeyOf('p'),-1); return 1; }
@@ -151,23 +151,23 @@ void TypeText(char* s){
         }
         if(c=='\r'){ if(s[i+1]!='\n') ChordOf('\n'); }
         else ChordOf(c);
-        i++;
+        ++i;
     }
 }
 
 void HostKeyDown(int code){
-    for(int i=0;i<heldN;i++) if(held[i]==code) return;
+    for(int i=0;i<heldN;++i) if(held[i]==code) return;
     if(heldN>=32) return;
     held[heldN]=code;
     heldShiftDigit[heldN]=0;
     if(code>='0') if(code<='9') if(shiftDown!=0) heldShiftDigit[heldN]=1;
-    heldN++;
+    ++heldN;
 }
 
 void HostKeyUp(int code){
-    for(int i=0;i<heldN;i++){
+    for(int i=0;i<heldN;++i){
         if(held[i]==code){
-            for(int j=i;j<heldN-1;j++){ held[j]=held[j+1]; heldShiftDigit[j]=heldShiftDigit[j+1]; }
+            for(int j=i;j<heldN-1;++j){ held[j]=held[j+1]; heldShiftDigit[j]=heldShiftDigit[j+1]; }
             heldN--;
             return;
         }
@@ -191,7 +191,7 @@ void JoyDir(int d){
 
 // the matrix for the next frame from the held keys and the injected chord
 void BuildKeys(){
-    for(int i=0;i<64;i++) keyDown[i]=0;
+    for(int i=0;i<64;++i) keyDown[i]=0;
     joy1=0; joy2=0;
     int inj=0;
     if(injFrames>0){
@@ -206,7 +206,7 @@ void BuildKeys(){
         if((injCur&63)==K_RETURN) injFrames=8;
     }
     shiftDown=0;
-    for(int i=0;i<heldN;i++){
+    for(int i=0;i<heldN;++i){
         int c=held[i];
         if(c==3004 || c==3005){ shiftDown=1; if(inj==0) Press(K_LSHIFT); }
         if(c==3000 || c==3001) Press(K_CTRL);
@@ -244,7 +244,7 @@ int prompt=0;
 
 void Osd(char* s){
     int i=0;
-    while(s[i]!=0){ if(i<127) osdMsg[i]=s[i]; i++; }
+    while(s[i]!=0){ if(i<127) osdMsg[i]=s[i]; ++i; }
     if(i>127) i=127;
     osdMsg[i]=0;
     osdFrames=150;
@@ -282,7 +282,7 @@ void DrawOverlay(){
     if(prompt!=0) DrawPrompt();
     if(osdFrames>0){
         osdFrames--;
-        int n=0; while(osdMsg[n]!=0) n++;
+        int n=0; while(osdMsg[n]!=0) ++n;
         g.Rect(0,SH-14,n*6+8,14,0xc0000000);
         stext(osdMsg,4,SH-13,0xffffffff);
     }
@@ -303,7 +303,7 @@ int runN=0;
 void RunFrame(int audio){
     float rt0=Time();
     BuildKeys();
-    for(int l=0;l<LINES;l++){
+    for(int l=0;l<LINES;++l){
         VicLineStart(l);
         int end=(l+1)*LINECY;
         while(cy<end){
@@ -321,7 +321,8 @@ void RunFrame(int audio){
     cy=cy-FRAMECY;
     irqAt=irqAt-FRAMECY;
     nmiAt=nmiAt-FRAMECY;
-    for(int c=0;c<2;c++){
+    brPoll=brPoll-FRAMECY;
+    for(int c=0;c<2;++c){
         cLast[c]=cLast[c]-FRAMECY;
         cHoldA[c]=cHoldA[c]-FRAMECY;
         cHoldB[c]=cHoldB[c]-FRAMECY;
@@ -329,16 +330,16 @@ void RunFrame(int audio){
         cUA[c]=cUA[c]-FRAMECY;
         cUB[c]=cUB[c]-FRAMECY;
     }
-    frameNo++;
+    ++frameNo;
     AutoStep();
-    runMs=runMs+(Time()-rt0)*1000.0; runN++;
+    runMs=runMs+(Time()-rt0)*1000.0; ++runN;
 }
 
 int EndsWith(char* s, char* e){
-    int n=0; while(s[n]!=0) n++;
-    int m=0; while(e[m]!=0) m++;
+    int n=0; while(s[n]!=0) ++n;
+    int m=0; while(e[m]!=0) ++m;
     if(m>n) return 0;
-    for(int i=0;i<m;i++){
+    for(int i=0;i<m;++i){
         int a=s[n-m+i]; int b=e[i];
         if(a>='A') if(a<='Z') a=a+32;
         if(a!=b) return 0;
@@ -431,7 +432,7 @@ void UrlFileName(char* url, char* out){
         int c=url[end];
         if(c=='?' || c=='#') break;
         if(c=='/') start=end+1;
-        end++;
+        ++end;
     }
     int n=0;
     int i=start;
@@ -441,7 +442,7 @@ void UrlFileName(char* url, char* out){
         if(c=='%') if(i+2<end){
             int h=0;
             int ok=1;
-            for(int k=1;k<3;k++){
+            for(int k=1;k<3;++k){
                 int d=url[i+k];
                 if(d>='0' && d<='9') h=h*16+d-'0';
                 else if(d>='a' && d<='f') h=h*16+d-'a'+10;
@@ -450,8 +451,8 @@ void UrlFileName(char* url, char* out){
             }
             if(ok!=0){ c=h; i+=2; }
         }
-        out[n]=c; n++;
-        i++;
+        out[n]=c; ++n;
+        ++i;
     }
     out[n]=0;
     if(n==0) snprintf(out,256,"download");
@@ -460,7 +461,7 @@ void UrlFileName(char* url, char* out){
 void StartDownload(char* url){
     if(dlId!=0) HttpFree(dlId);
     int n=0;
-    while(url[n]!=0){ if(n>=2040) break; dlUrl[n]=url[n]; n++; }
+    while(url[n]!=0){ if(n>=2040) break; dlUrl[n]=url[n]; ++n; }
     dlUrl[n]=0;
     UrlFileName(dlUrl,dlName);
     dlProxied=0;
@@ -553,7 +554,7 @@ void PromptKey(int c){
 void PromptChar(int c){
     if(c<32) return;
     if(c>126) return;
-    if(promptLen<198){ promptBuf[promptLen]=c; promptLen++; promptBuf[promptLen]=0; }
+    if(promptLen<198){ promptBuf[promptLen]=c; ++promptLen; promptBuf[promptLen]=0; }
 }
 
 void DrawPrompt(){
@@ -566,7 +567,7 @@ void DrawPrompt(){
     int from=promptLen-60; if(from<0) from=0;
     char disp[64];
     int n=0;
-    for(int i=from;i<promptLen;i++){ disp[n]=promptBuf[i]; n++; }
+    for(int i=from;i<promptLen;++i){ disp[n]=promptBuf[i]; ++n; }
     disp[n]=0;
     stext(disp,6,130,0xffffffff);
     if((frameNo&16)!=0) g.Rect(6+n*6,140,6,2,0xffffffff);
@@ -702,7 +703,7 @@ void HandleEvents(){
             // In a page Ctrl+V comes as the browser's paste event, through
             // DropPoll; F10 there opens the browser's file picker.
             int ctrl=0;
-            for(int i=0;i<heldN;i++) if(held[i]==3000 || held[i]==3001) ctrl=1;
+            for(int i=0;i<heldN;++i) if(held[i]==3000 || held[i]==3001) ctrl=1;
             if(c==4012) if(shiftDown!=0){ DropPaste(); continue; }
             if(c=='v') if(ctrl!=0){
 #ifndef __JS__
@@ -755,7 +756,7 @@ int main(int argc, pchar* argv){
     int verbose=0;
     int typeFrame=150;
     char* shotName="c64shot.png";
-    for(int i=1;i<argc;i++){
+    for(int i=1;i<argc;++i){
         char* a=argv[i];
         if(a[0]=='-'){
             if(a[1]=='f') turbo=1;
@@ -764,13 +765,13 @@ int main(int argc, pchar* argv){
             if(a[1]=='b') bench=1;
             if(a[1]=='r') forceOpen=1;
             if(a[1]=='v') verbose=1;
-            if(a[1]=='o') if(i+1<argc){ i++; shotName=argv[i]; }
-            if(a[1]=='w') if(i+1<argc){ i++; wavOut=fopen(argv[i],"wb"); wavOn=1; }
-            if(a[1]=='S') if(i+1<argc){ i++; char* v=argv[i]; int k=0; int n=0; while(v[k]!=0){ n=n*10+v[k]-'0'; k++; } shotAt=n; }
-            if(a[1]=='t') if(i+1<argc){ i++; typeArg=i; }
-            if(a[1]=='T') if(i+1<argc){ i++; char* v=argv[i]; int k=0; int n=0; while(v[k]!=0){ n=n*10+v[k]-'0'; k++; } typeFrame=n; }
-            if(a[1]=='s') if(i+1<argc){ i++; char* v=argv[i]; scale=v[0]-'0'; if(scale<1) scale=1; if(scale>8) scale=8; }
-            if(a[1]=='m') if(i+1<argc){ i++; char* v=argv[i]; mode=v[0]-'0'; if(mode<0) mode=0; if(mode>3) mode=3; }
+            if(a[1]=='o') if(i+1<argc){ ++i; shotName=argv[i]; }
+            if(a[1]=='w') if(i+1<argc){ ++i; wavOut=fopen(argv[i],"wb"); wavOn=1; }
+            if(a[1]=='S') if(i+1<argc){ ++i; char* v=argv[i]; int k=0; int n=0; while(v[k]!=0){ n=n*10+v[k]-'0'; ++k; } shotAt=n; }
+            if(a[1]=='t') if(i+1<argc){ ++i; typeArg=i; }
+            if(a[1]=='T') if(i+1<argc){ ++i; char* v=argv[i]; int k=0; int n=0; while(v[k]!=0){ n=n*10+v[k]-'0'; ++k; } typeFrame=n; }
+            if(a[1]=='s') if(i+1<argc){ ++i; char* v=argv[i]; scale=v[0]-'0'; if(scale<1) scale=1; if(scale>8) scale=8; }
+            if(a[1]=='m') if(i+1<argc){ ++i; char* v=argv[i]; mode=v[0]-'0'; if(mode<0) mode=0; if(mode>3) mode=3; }
         } else fileArg=i;
     }
     mainScale=scale;
@@ -834,7 +835,7 @@ int main(int argc, pchar* argv){
             int n=0;
             while(n<200){
                 RunFrame(0);
-                n++;
+                ++n;
                 if(Time()-t0>0.015) break;
                 if(shotAt>0) if(frameNo>=shotAt) break;
                 if(typeAt>0) if(frameNo>=typeAt) break;
@@ -851,7 +852,7 @@ int main(int argc, pchar* argv){
                 else if(Time()<next) break;
                 RunFrame(soundOn);
                 next=next+FRAMECY/cpuHz;
-                runs++;
+                ++runs;
             }
             if(Time()-next>0.1) next=Time();
 #else
@@ -861,12 +862,12 @@ int main(int argc, pchar* argv){
         g.BitBlt(scr,SW,SH,0,0);
         DrawOverlay();
         Present();
-        pictures++;
+        ++pictures;
         if(typeAt>0) if(frameNo>=typeAt){ TypeText(argv[typeArg]); typeAt=0; }
         if(bench!=0) if(frameNo-benchF>=250){
             float now=Time();
             float fps=(frameNo-benchF)/(now-benchT);
-            printf("frame %d: %.0f frames/s = %.1fx real time, %.0f pictures/s, %.1f ms a frame\n",frameNo,fps,fps*FRAMECY/cpuHz,pictures/(now-benchT),runMs/runN);
+            printf("frame %d: %.0f frames/s = %.1fx real time, %.0f pictures/s, %.2f ms a frame\n",frameNo,fps,fps*FRAMECY/cpuHz,pictures/(now-benchT),runMs/runN);
             runMs=0.0; runN=0;
             benchT=now; benchF=frameNo; pictures=0;
         }
@@ -879,12 +880,12 @@ int main(int argc, pchar* argv){
                 printf("CIA1 cra %02X crb %02X mask %02X icr %02X ta %d pra %02X ddra %02X prb %02X ddrb %02X  CIA2 cra %02X mask %02X  key60 %d\n",cCRA[0],cCRB[0],cMask[0],cIcr[0],cTA[0],cPra[0],cDdra[0],cPrb[0],cDdrb[0],cCRA[1],cMask[1],keyDown[60]);
                 printf("raster cmp %d (d012 %02X) line %d  irq vec %02X%02X  fffe %02X%02X  rmap15 %d\n",rasterCmp,vic[0x12],RasterNow(),mem[0x315],mem[0x314],mem[0xffff],mem[0xfffe],rmap[15]);
                 printf("raster irqs raised %d, d020/d021 writes %d, evN %d\n",dbgIrq,dbgBrd,evN);
-                printf("colours d020-d026:"); for(int i=0x20;i<0x27;i++) printf(" %X",vic[i]&15); printf("  bgLine %d brdLine %d\n",bgLine,brdLine);
-                printf("screen 0400:"); for(int i=0;i<40;i++) printf(" %02X",mem[0x400+400+i]); printf("\n");
-                printf("colram:"); for(int i=0;i<40;i++) printf(" %X",colram[400+i]); printf("\n");
+                printf("colours d020-d026:"); for(int i=0x20;i<0x27;++i) printf(" %X",vic[i]&15); printf("  bgLine %d brdLine %d\n",bgLine,brdLine);
+                printf("screen 0400:"); for(int i=0;i<40;++i) printf(" %02X",mem[0x400+400+i]); printf("\n");
+                printf("colram:"); for(int i=0;i<40;++i) printf(" %X",colram[400+i]); printf("\n");
                 FILE* mf=fopen("c64mem.bin","wb");
-                if(mf!=0){ char* mb=(char*)malloc(65536); for(int i=0;i<65536;i++) mb[i]=mem[i]; fwrite((void*)mb,1,65536,mf); fclose(mf); }
-                printf("code:"); for(int i=0;i<16;i++) printf(" %02X",mem[(rPC+i)&65535]); printf("\n");
+                if(mf!=0){ char* mb=(char*)malloc(65536); for(int i=0;i<65536;++i) mb[i]=mem[i]; fwrite((void*)mb,1,65536,mf); fclose(mf); }
+                printf("code:"); for(int i=0;i<16;++i) printf(" %02X",mem[(rPC+i)&65535]); printf("\n");
             }
             return 0;
         }
@@ -895,7 +896,7 @@ int main(int argc, pchar* argv){
                 int guard=0;
                 while(snd.snd_bufhealth()>2400){
                     if(guard>100) break;
-                    guard++;
+                    ++guard;
                     Wait(0.002);
                     snd.Poll();
                 }
