@@ -1,0 +1,6 @@
+# The original Commodore ROMs are not free: use your own copies here.
+roms/basic.rom
+roms/kernal.rom
+roms/chargen.rom
+# programs SAVEd by the emulator
+*.prg
