@@ -1,7 +1,13 @@
-// cputest.cpp - runs the 8088 single-step tests against the CPU core.
+// cputest.cpp - runs the 8088 or 80286 single-step tests against the CPU
+// core.
 //
 //   python3 sst_convert.py [N] > cputests.txt    (see README.md)
 //   Scinc cputest.cpp [cputests.txt] [-v]
+//   python3 sst286_convert.py [N] > cputests286.txt
+//   Scinc cputest.cpp -286 [cputests286.txt] [-v]
+//
+// The 286's tests end with a HLT after the instruction (or where it jumped
+// to), so IP moves one more; their memory goes past 1M (21 address lines).
 //
 // Every test sets the registers and the memory it uses, runs one
 // instruction and compares all registers and the memory the instruction
@@ -14,8 +20,10 @@
 
 typedef char* pchar;
 
-int mem[1048576];
+int mem[2097152];
+int amask=1048575;
 
+#define AMASK amask
 #define RD(a) mem[a]
 #define WR(a,v) { mem[a]=(v); }
 int BusRd(int a){ return mem[a]; }
@@ -97,6 +105,7 @@ char file[16];
 char lastFile[16];
 char name[128];
 int ini[14];
+int flagAt=-1;      // where an exception pushed the flags (286 tests), or -1
 int fin[14];
 int wa[256];
 int wv[256];
@@ -145,6 +154,11 @@ int MemMask(int a, int mask)
 {
     int fa=((ini[5]<<4)+((ini[8]-2)&65535))&1048575;
     int fb=((ini[5]<<4)+((ini[8]-1)&65535))&1048575;
+    if(flagAt>=0)
+    {
+        fa=flagAt;
+        fb=flagAt+1;
+    }
     if(a==fa)return mask&255;
     if(a==fb)return mask>>8;
     return 255;
@@ -177,10 +191,22 @@ int main(int argc, pchar* argv)
 {
     char* path="cputests.txt";
     int verbose=0;
+    int is286=0;
     for(int i=1;i<argc;i++)
     {
         if(argv[i][0]=='-'&&argv[i][1]=='v')verbose=1;
+        else if(argv[i][0]=='-'&&argv[i][1]=='2')
+        {
+            is286=1;
+            path="cputests286.txt";
+        }
         else path=argv[i];
+    }
+    if(is286!=0)
+    {
+        cpu286=1;
+        flTop=0;
+        amask=2097151;
     }
     tf=fopen(path,"rb");
     if(tf==0)
@@ -191,7 +217,7 @@ int main(int argc, pchar* argv)
     char* names="ax bx cx dx cs ss ds es sp bp si di ip flags ";
     CpuTables();
     cpuStep=1;
-    for(int i=0;i<1048576;i++)mem[i]=0;
+    for(int i=0;i<2097152;i++)mem[i]=0;
     int total=0;
     int failed=0;
     int fileFail=0;
@@ -218,6 +244,12 @@ int main(int argc, pchar* argv)
             fileTotal=0;
         }
         ReadWord(tag,8);
+        flagAt=-1;
+        if(tag[0]=='E')
+        {
+            flagAt=ReadInt();
+            ReadWord(tag,8);
+        }
         for(int i=0;i<14;i++)ini[i]=ReadInt();
         ReadWord(tag,8);
         int n=ReadInt();
@@ -244,6 +276,8 @@ int main(int argc, pchar* argv)
         SetRegs(ini);
         halted=0;
         CpuRun(cT+100000000);
+        // the HLT that ends a 286 test (unless it is the instruction)
+        if(is286!=0&&cpuOp!=0xF4)ip=(ip+1)&65535;
         int bad=0;
         for(int i=0;i<14;i++)
         {

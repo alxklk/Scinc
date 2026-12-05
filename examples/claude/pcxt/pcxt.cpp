@@ -1,8 +1,8 @@
-// pcxt.cpp - an IBM PC/XT (5160) emulator: 8088 at 4.77 MHz, 640K, VGA or
-// CGA, two floppy drives, the PC speaker. It boots GLaBIOS (roms/) and the
-// FreeDOS floppy (disks/freedos.img). See README.md.
+// pcxt.cpp - an IBM PC/XT (5160) emulator: 8088 at 4.77 MHz (or an 80286),
+// 640K, VGA or CGA, two floppy drives, the PC speaker. It boots GLaBIOS
+// (roms/) and the FreeDOS floppy (disks/freedos.img). See README.md.
 //
-//   Scinc pcxt.cpp [-a disk] [-b disk] [-s scale] [-cga] [-f] [-q]
+//   Scinc pcxt.cpp [-a disk] [-b disk] [-s scale] [-286 [MHz]] [-cga] [-f] [-q]
 //
 // A disk is a floppy image (.img .ima ...: 160K to 1.44M), a .zip with one,
 // or a URL of either. F12 opens the emulator's menu (disks, reset, speed,
@@ -293,6 +293,28 @@ void PowerOn()
     }
     else ppiSwHigh=0x06;
     MachineReset();
+}
+
+// ---------------------------------------------------------------- the CPU
+
+// 0: the 8088 at 4.77 MHz; or a 286 (real mode, on the XT's bus) at this
+// many MHz. A 286 needs about a third of the 8088's cycles for the same
+// instructions (the core counts the 8088's), at its own clock. Up to 10:
+// faster, GLaBIOS's POST ends before DMA channel 0 (the refresh) reaches its
+// terminal count, and it stops with "POST Error 0400 DMA".
+int cpuMHz=0;
+
+void SetCpu(int mhz)
+{
+    cpuMHz=mhz;
+    if(mhz==0)
+    {
+        cpu286=0;
+        cpuMul=256;
+        return;
+    }
+    cpu286=1;
+    cpuMul=(256*477)/(300*mhz);
 }
 
 // ---------------------------------------------------------------- a frame
@@ -819,6 +841,21 @@ void MenuKey(int c)
         PowerOn();
         Osd("reset");
     }
+    else if(c=='c')
+    {
+        // 8088, 286 at 6, 8, 10 MHz; a reset when the CPU changes
+        int was=cpu286;
+        if(cpuMHz==0)SetCpu(6);
+        else if(cpuMHz<8)SetCpu(8);
+        else if(cpuMHz<10)SetCpu(10);
+        else SetCpu(0);
+        if(cpu286!=was)PowerOn();
+        char m[64];
+        if(cpuMHz==0)snprintf(m,64,"8088, 4.77 MHz (reset)");
+        else if(was==0)snprintf(m,64,"80286, %d MHz (reset)",cpuMHz);
+        else snprintf(m,64,"80286, %d MHz",cpuMHz);
+        Osd(m);
+    }
     else if(c=='v')
     {
         vgaOn=1-vgaOn;
@@ -893,6 +930,10 @@ void DrawMenu()
     else OT("V  video: CGA (VGA: resets)",350,126,c);
     if(turbo!=0)OT("T  turbo: on (F11)",40,126,c); else OT("T  turbo: off (F11)",40,126,c);
     if(soundOn!=0)OT("S  sound: on",40,138,c); else OT("S  sound: off",40,138,c);
+    char cm[64];
+    if(cpuMHz==0)snprintf(cm,64,"C  CPU: 8088, 4.77 MHz");
+    else snprintf(cm,64,"C  CPU: 80286, %d MHz",cpuMHz);
+    OT(cm,350,138,c);
 #ifdef PC_DROP
     OT("P  paste: a link to a disk, or text to type",40,150,c);
 #endif
@@ -1141,7 +1182,7 @@ void DumpText()
 void DumpCpu()
 {
     printf("CS:IP %04x:%04x op %02x  AX %04x BX %04x CX %04x DX %04x SP %04x BP %04x SI %04x DI %04x\n",
-        sr[1],cpuIP,cpuOp,rg[0],rg[3],rg[1],rg[2],rg[4],rg[5],rg[6],rg[7]);
+        sr[1],cpuIP,mem[((sr[1]<<4)+cpuIP)&0xFFFFF],rg[0],rg[3],rg[1],rg[2],rg[4],rg[5],rg[6],rg[7]);
     printf("DS %04x ES %04x SS %04x fl %04x halted %d  PIC irr %02x isr %02x imr %02x  mode %02x\n",
         sr[3],sr[0],sr[2],fl,halted,picIrr,picIsr,picImr,cgaMode);
 }
@@ -1191,6 +1232,20 @@ int main(int argc, pchar* argv)
         }
         if(a[0]=='-')
         {
+            if(a[1]=='2')
+            {
+                // -286 [MHz] (6: the IBM XT 286's)
+                int mhz=6;
+                if(i+1<argc)
+                {
+                    if(argv[i+1][0]>='1'&&argv[i+1][0]<='9')
+                    {
+                        mhz=NumArg(argv[i+1]);
+                        i++;
+                    }
+                }
+                SetCpu(mhz);
+            }
             if(a[1]=='c')vgaOn=0;
             if(a[1]=='v')vgaOn=1;
             if(a[1]=='f')turbo=1;

@@ -29,6 +29,12 @@ int VgaRead(int a);
 #define RD(a) mem[a]
 #define WR(a,v) { int wa_=(a); if(wa_<RAM_TOP) mem[wa_]=(v); else if(wa_<0xC0000) { if(vgaOn!=0) VgaWrite(wa_,v); else if(wa_>=0xB8000) { int wo_=wa_&0x3FFF; mem[0xB8000+wo_]=(v); mem[0xBC000+wo_]=(v); cgaDirty[wo_>>5]=1; } } }
 
+// a word, as two WR (one store each in RAM); WFAST: the word is in RAM,
+// WRFAST16 stores it
+#define WR16(a,v) { int w6_=(a); int w7_=(v); if(w6_<RAM_TOP-1){ mem[w6_]=w7_&255; mem[w6_+1]=w7_>>8; } else { WR(w6_,w7_&255) WR((w6_+1)&AMASK,w7_>>8) } }
+#define WFAST(a) ((a)<RAM_TOP-1)
+#define WRFAST16(a,v) { mem[a]=(v)&255; mem[(a)+1]=(v)>>8; }
+
 int BusRd(int a)
 {
     if(vgaOn!=0)return VgaRead(a);
