@@ -64,6 +64,7 @@ says what each shows.
 | `term_emu_js.cpp` | The terminal emulator of `tui/term_dl.js` against a real terminal: escape sequences move the cursor (moves, tabs, wrapping, scrolling regions, UTF-8, SGR) and the terminal is asked where it is (CSI 6n) and what it is (DA1); the VM in xterm and the page print the same lines |
 | `checkers_rules.cpp` | The rules of `checkers/checkers.h`: perft counts from the start (English compared with the published ones, Eastern European printed) and positions for what differs between the two rule sets (a man crowned mid-capture, men capturing backwards, flying kings and where they must land, a captured piece blocking until the move ends), and giveaway (the computer giving its last man away; a blocked side scored as winning); the VM and Node print the same |
 | `chess_rules.cpp` | The rules of `chess/chess.h`: perft counts for the start and four tricky positions, all equal to the published ones; move names (disambiguation by file, rank or both, en passant, promotions, `+` and `#`); castling (not through or out of check, rights lost when the rook moves); checkmate, stalemate, too little material, repetition; the computer finding mates and mating with king and queen and with king and rook against king; the VM and Node print the same |
+| `js_calls.cpp` | Calls in the JS backend, where each Scinc function is a JS function: recursion deeper than JS calls may nest, a callee that returns to the runtime mid-call, function pointers, mutual recursion, `Wait` inside a callee; the VM, Node, the page and g++ print the same |
 | `go_rules.cpp` | The rules of `go/go.h`: captures of a stone and of a string, suicide (refused unless it takes something), the simple ko rule, eyes, area scoring with a dead stone (found by `GuessDead`, toggled by a click), and the computer at a fixed number of simulations: taking stones in atari, passing to end a won game after the other side passed, playing on when behind; the VM and Node print the same |
 | `gomoku_rules.cpp` | The rules of `gomoku/gomoku.h`: five in a row in all four directions and into a gap, no win across the edge, overlines (a win in Freestyle, not in Exactly five), and the computer playing its own five before blocking, blocking a four, an open three and a broken three, then a short game; the VM and Node print the same |
 | `morris_rules.cpp` | The rules of `morris/morris.h`: move counts from the start (depths 1–4 equal the exact products 24…255024, depth 5 printed), mills and which men they may remove (only men outside mills, any when all are in mills), mills closed by moving, flying on and off, losing with two men or blocked, and the computer closing a mill against a threat and blocking one; the VM and Node print the same |
@@ -92,6 +93,21 @@ are optional).
   accept it) and made on the first start as `html_server.crt` and
   `html_server.key` next to the script; git ignores both and the server does
   not serve them.
+
+## perf_suite/ — VM and JS backend speed
+
+Programs to time the VM and the JS backend (micro-benchmarks,
+`asteroids/out_music`, `math/`, primes). The tools:
+- `run.py` runs the programs with several Scinc builds and prints a table
+  of times and speedups; `--js` times the JS backend under Node;
+- `js_check.py` and `page_check.py` check JS backend changes for
+  correctness, under Node and in headless Chrome.
+
+`README.md` lists the programs. The reports (`report_*.md`) hold results:
+- keeping the VM state in local variables, and switch against
+  computed-goto dispatch;
+- where the JS backend can be made faster;
+- the JS backend changes made from that, step by step.
 
 ## checkers/ — checkers against the computer (intrinsic `graphics.h` + `../../ws.h`)
 
