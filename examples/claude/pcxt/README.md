@@ -28,6 +28,9 @@ FreeDOS disk are embedded. A, B in the menu open the browser's file picker,
 and a disk the PC changes is written to the browser's storage with W (the
 page's Files button lists it).
 
+`pcat286.cpp` is the same emulator built as a PC/AT: a 286 with protected
+mode, an 80287, extended memory and a hard disk (see "The AT" below).
+
 FreeDOS takes about 25 seconds to boot on a 4.77 MHz XT, as it did on the
 real one. F11 (turbo) runs the PC as fast as the host can, about 7 times
 faster natively (a boot to the prompt in under 4 seconds), about 4 times in
@@ -43,7 +46,9 @@ other keys go to the PC.
 | A, B | put a disk in drive A or B: type a file name or URL, Enter |
 | 1, 2 | eject the disk in A or B |
 | X | swap the disks in A and B |
-| D | where dropped and pasted disks go: drive A or B (default B) |
+| N | a new empty disk (360K, 720K, 1.2M or 1.44M), formatted for DOS |
+| O | open a saved disk again (the last 9 saved) |
+| D | where new, opened, dropped and pasted disks and files go: drive A or B (default B) |
 | W | write the changed disks back to their files |
 | R | reset (a cold boot; Ctrl+Alt+Del in the PC is a warm one) |
 | V | the video card: VGA or CGA (a reset) |
@@ -53,10 +58,11 @@ other keys go to the PC.
 | P | paste: a link to a disk, or text to type into the PC |
 | PgUp, PgDn | window scale |
 
-Changes to a disk stay in memory until W writes them; nothing is written
-on its own. A disk that came from a file is written back to that file; one
-downloaded or dropped as data (or taken out of a zip) is written to
-`disks/` under its own name.
+Changes the PC makes to a disk stay in memory until W writes them. A disk
+that came from a file is written back to that file; one downloaded or
+dropped as data (or taken out of a zip) is written to `disks/` under its
+own name. The emulator's own changes are written at once: a new disk, and
+a file copied onto one.
 
 To boot another disk, put it in drive A (or press D to drop into A) and
 reset.
@@ -71,6 +77,28 @@ DOS notices a new disk on its own (after two seconds without disk
 activity), as on the real machine.
 
 Drop a file or a link on the window, or paste a link with P in the menu.
+A file that isn't a disk image (by its name, or a floppy's size with a
+boot sector) is copied into the root folder of the disk in drive B (D:
+A), as an 8.3 name in capitals (`my notes.txt` becomes `MYNOTES.TXT`); a
+file of that name there is replaced. An empty drive gets a new empty disk
+first (of the size N made last, else 1.44M). The disk must be a DOS one
+(FAT12), with room in its root folder and for the file. A zip with a disk
+image in it gives the image, any other zip is copied as a file. The AT's
+DOS sees the copied file at once (the drive's change line); the XT's after
+two seconds without disk activity, as with a new disk.
+
+N makes `disks/newN.img`, the first N not taken, formatted as FORMAT
+leaves a disk: a boot sector that says it has no system, two FATs, an empty
+root folder. The disks saved (by N, a copy onto a disk, or W) are listed in
+`disks/disks.lst`, which O shows.
+
+In a page the files are kept in the page's storage (the browser's
+localStorage, the Files button above the screen lists them and downloads
+them): a new disk, the disks dropped on the page, the files copied onto
+them, and W. O opens them again after the page is reloaded. The
+browser keeps about 5 MB for a site, so three 1.44M disks or so (past
+that a disk is kept only while the page is open, and the page says so); the
+dates of the copied files are 1 Jan 2000, a page having no clock for them.
 A page can download only from sites that allow it (CORS); when a download
 fails it goes once more through the page's own server (`html_server.py`'s
 `/fetch`).
@@ -148,10 +176,86 @@ keypad keys, and Num Lock switches them to digits.
   48 kHz sound by the time of every edge (beeps and the PWM tricks
   sound right).
 
-Not there: a hard disk (it needs a disk controller with its own ROM), the
-serial and parallel ports, a mouse, an 8087, MDA, Hercules and EGA. The
+Not there on the XT: a hard disk (the AT has one), the serial and parallel ports, a mouse, an 8087, MDA, Hercules and EGA. The
 XT never had a VGA (it came four years later, with the PS/2); 8-bit VGA
 cards for the XT bus were sold, and this is one of those.
+
+## The AT
+
+    Scinc pcat286.cpp [-a disk] [-b disk] [-hd image] [-286 MHz] [-cga] [-f] [-q] [-W] [-nofpu]
+
+`pcat286.cpp` defines `PCAT` and includes `pcxt.cpp`: the same window,
+menu, video, floppies and speaker, on an IBM PC/AT-like board.
+
+- **80286 with protected mode** at 6 MHz (menu C: 6, 8 or 10): the same
+  generated core with protected mode compiled in. It has segment
+  descriptors and their checks, privilege levels and IOPL, call, interrupt,
+  trap and task gates, task switches and the 286 TSS. Faults carry error
+  codes, a double fault escalates to a triple fault, and the triple fault
+  resets the CPU. It also has the LDT and task register instructions,
+  LOADALL, and the FPU's #NM. The return to real mode is the AT's: a reset
+  through the 8042 or port 92h, with the CMOS shutdown byte (codes 5 and
+  0Ah resume at 40:67).
+- **Memory**: 640K and 3M of extended memory at 1M, with the A20 gate
+  (8042 output port, port 92h).
+- **Second 8259** on IRQ 2 (IRQ 8-15, vectors 70h-77h), **8042**
+  keyboard controller (command byte, output port, self tests, keyboard
+  enable/disable, LEDs, typematic), **CMOS** with the MC146818 clock: the
+  time comes from the host's RTC (UTC), and the memory sizes and floppy
+  types are filled in with a valid checksum. The model byte is FCh.
+- **A BIOS extension** at E000 (GLaBIOS is an XT BIOS and finds it at
+  boot; the boot screen says "ROM [E000]"). Its INT 13h, 15h, 19h and 1Ah
+  stubs hand the calls to the emulator: the AT's INT 15h (block move to and
+  from extended memory, 88h, the switch to protected mode, C0h system
+  configuration, wait), the CMOS clock's INT 1Ah, the floppies by each
+  disk's own geometry with the change line, and the hard disk.
+- **Hard disk** (`-hd image`, a raw image as `dd` makes it): drive C to
+  INT 13h, and an AT (IDE) controller at 1F0h-1F7h and 3F6h with IRQ 14 for
+  systems with their own driver. It supports read and write sectors (CHS
+  and LBA), IDENTIFY, setting the translation (91h), and the commands that
+  only answer. The geometry comes from the partition table, else 4 heads
+  and 17 sectors (up to 34M) or 16 and 63. With `-hd` and no `-a`, drive A
+  is empty and the PC boots from C. W in the menu (or `-W` with `-d`)
+  writes the changed disks back.
+
+- **80287 coprocessor** (`fpu287.h`; `-nofpu` takes it out): the eight
+  registers are doubles, the precision the real chip gives with its
+  precision control at 53 bits (programs that ask for 64 get 53). It has
+  every 8087/287 instruction and the 287's ways:
+  - the memory formats: 16, 32 and 64 bit integers, 32, 64 and 80 bit
+    reals, and 18 digit BCD;
+  - the rounding control (FRNDINT, FIST, FBSTP, the 32 bit stores) and the
+    24 bit precision;
+  - the exceptions with the 287's masked responses (the indefinite,
+    infinities, stack overflow and underflow);
+  - FPREM's quotient bits and partial results, FXAM, FXTRACT, FSCALE, and
+    the transcendental instructions (FPTAN, FPATAN, F2XM1, FYL2X,
+    FYL2XP1);
+  - FSTENV, FLDENV, FSAVE and FRSTOR in the real and the protected mode
+    layouts, and FSTSW AX.
+
+  An unmasked exception raises IRQ 13. The BIOS extension's INT 75h clears
+  the coprocessor's busy latch (port F0h), sends the EOIs and calls INT 2,
+  as the AT's BIOS does. The 286's MSW bits EM and TS raise exception 7 for
+  ESC and WAIT. GLaBIOS finds it through the XT's switch, and its boot
+  screen says "FPU [ 8087 ]"; the CMOS equipment byte says so too. Each
+  instruction takes the 287's time (it runs at 2/3 of the CPU's clock),
+  added to the CPU's: the two don't overlap.
+
+It runs FreeDOS from a floppy or the hard disk (MEM shows 3,072K of
+XMS), and Minix 2.0.4's 16 bit protected mode kernel (the i86
+`ROOT.MNX` and `USR.MNX` put together on one 1.44M floppy). Minix runs
+multiuser, mounts /usr from the floppy's second partition, and reads the
+CMOS clock. Its own AT disk driver read the whole 20M disk without an
+error and wrote to it.
+
+Natively the AT at 6 MHz runs at about 1.75 times real time (the XT 286
+1.8, the 8088 6.8); real mode costs about the same as before, and the
+XT's core is unchanged (it is built without `PMODE`).
+
+Not there: a second hard disk, the serial and parallel ports, the 287's
+80 bit precision and its denormals (the host flushes those to zero), and
+its affine/projective infinity control.
 
 ## Files
 
@@ -160,14 +264,20 @@ cards for the XT bus were sold, and this is one of those.
 | `pcxt.cpp` | the window, keys, menu, disks and the frame loop |
 | `pcmachine.h` | memory, the PIC, the timer, the PPI and keyboard, DMA, the port map |
 | `pcfdc.h` | the floppy controller and the drives |
+| `pcfat.h` | new empty disks (FAT12), files copied onto a disk, the list of saved disks |
 | `pcvideo.h` | the CGA |
 | `pcvga.h` | the VGA |
 | `pcvgabios.h` | the VGA's BIOS |
 | `pcvgadata.h` | its fonts, parameter table and palettes, generated by `genvga.py` from the LGPL VGABIOS |
 | `pcsound.h` | the speaker |
+| `pcat286.cpp` | the AT: `PCAT` and `pcxt.cpp` |
+| `pcat.h` | the AT's 8042, A20, CMOS clock, ports, and the BIOS extension at E000 with INT 15h and 1Ah |
+| `pchd.h` | the AT's INT 13h (floppies and drive C) and the hard disk controller |
+| `fpu287.h` | the AT's 80287 |
 | `cpu8088.h` | the CPU, generated by `gen_8088.py` |
 | `pcfont.h` | the 8x8 code page 437 font, generated by `genfont.py` from font8x8 (public domain) |
 | `cputest.cpp`, `sst_convert.py`, `sst286_convert.py` | the CPU tests |
+| `attests/` | the AT's test programs (`pmtest.s`, `hdtest.s`, `mbr.s`, `fpuchk.s`, `gen_fputest.py`, `fpucmp.py`) and `build.sh` |
 | `mkdisk.sh` | makes `disks/freedos.img` |
 | `roms/glabios.rom` | GLaBIOS 0.4.2 (GPLv3), see `roms/README.md` |
 
@@ -206,6 +316,12 @@ prints the text screen and the CPU's registers. `-k text` types the text
 from frame 1900 on, when the prompt is up (`-K N` from frame N), `|` for Enter, `{hh}` the scan
 code hh (`{38}{21}{a1}{b8}` is Alt+F) and `{--}` a pause of a second.
 `-S N` saves the window's picture as `pcxt_shot.png` at frame N and quits.
+`-F file` drops the file at frame `-K` (as onto the window; up to 4), or
+at frame N after `-J N`:
+
+    Scinc pcxt.cpp -d 3400 -F notes.txt -k 'type b:notes.txt|'
+
+copies `notes.txt` onto a new disk in B: (`disks/new1.img`) and types it.
 
     Scinc pcxt.cpp -d 2400 -k 'dir /w|mem|'
 
@@ -213,4 +329,58 @@ boots FreeDOS and shows the directory and the memory, and the speed:
 
     2400 frames in 5.3 s: 7.5x real time
 
-`-d` prints the VGA's text screen (or says it shows graphics).
+`-d` prints the VGA's text screen (or says it shows graphics). Scinc keeps
+only about 512 bytes of command line arguments in all and drops the ones
+past that, so a long key script goes in a file: `-k @keys.txt` (a line
+break is Enter).
+
+The AT's protected mode and hard disk have tests of their own, DOS
+programs written in GNU assembler:
+
+    attests/build.sh            # attests/out: PMTEST.COM, HDTEST.COM, pm.img, hd.img
+    Scinc pcat286.cpp -b attests/out/pm.img -d 2600 -k 'b:|pmtest|'
+
+PMTEST makes 88 checks (it prints them in hex, "checks 0058"). In real mode
+it checks INT 15h 88h and C0h, the A20 wrap and the 8042's gate, and a
+block move to extended memory and back. In protected mode it checks
+segment limits, read-only and expand-down segments, null and not-present
+selectors, trap and interrupt gates, call gates (with parameters, from
+ring 3), LAR, LSL, VERR, VERW and ARPL, the LDT and task register, task
+switches by JMP, CALL and INT (NT and the back link), #NM, the 287's
+protected mode FSTENV, ring 3's #GP
+and #SS, POPF's masking, a double fault and conforming segments. It also
+returns to real mode by the 8042's reset and by a triple fault. It prints
+only the failures, then the count:
+
+    PMTEST checks 0058, failed 0000
+
+HDTEST runs from the hard disk, after SYS C: puts FreeDOS on it:
+
+    Scinc pcat286.cpp -a disks/freedos.img -hd attests/out/hd.img -W -d 2600 -k 'sys c:|'
+    Scinc pcat286.cpp -hd attests/out/hd.img -d 2600 -K 1500 -k '||pmtest|hdtest|'
+
+(the two Enters answer the date and time). It checks IDENTIFY, reading and
+writing by the ports against INT 13h, an absent drive 1, and IRQ 14.
+
+The 287 is checked against the host's own x87 (an x86-64 machine).
+`gen_fputest.py` writes 569 tests, x87 instruction sequences with random
+operands (seeded), twice: as a Linux program the host runs, and as a DOS
+program for the emulator. Each test is fninit, fldcw, two loads, the
+instructions and the stores. The 53 bit precision control makes the
+host's 80 bit registers hold what the emulator's doubles do, so the
+results must be the same bit for bit: both registers on top, the bytes
+stored, and the status word's condition codes, TOP and exception flags.
+The transcendental instructions may differ by 4 units in the last place.
+`build.sh` runs the host's side first and puts its results inside
+FPUTEST.COM, which compares and prints the count:
+
+    Scinc pcat286.cpp -b attests/out/pm.img -d 2600 -k 'b:|fputest|fpuchk|'
+
+    FPUTEST 569 tests, 0000 failed (hex)
+    FPUCHK ok
+
+FPUTEST also writes FPU.OUT, the raw results, and `fpucmp.py` lists each
+difference. FPUCHK checks what the comparison can't: FNINIT's state, an
+unmasked exception reaching INT 2 through IRQ 13 with the destination left
+alone, FSTENV's real mode layout and its masking, FSAVE and FRSTOR, and
+FFREE's tags. Both pass in a page as well.

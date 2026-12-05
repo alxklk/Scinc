@@ -5,8 +5,10 @@
 //   Scinc pcxt.cpp [-a disk] [-b disk] [-s scale] [-286 [MHz]] [-cga] [-f] [-q]
 //
 // A disk is a floppy image (.img .ima ...: 160K to 1.44M), a .zip with one,
-// or a URL of either. F12 opens the emulator's menu (disks, reset, speed,
-// sound, window); F11 switches turbo. Every other key goes to the PC.
+// or a URL of either; any other file dropped on the window is copied into
+// the root folder of the disk in drive B (pcfat.h). F12 opens the
+// emulator's menu (disks, new empty ones, reset, speed, sound, window); F11
+// switches turbo. Every other key goes to the PC.
 // Needs the helper libraries ../drop and ../net (pcxt-nodrop.cpp doesn't).
 #include <stdio.h>
 #define G_SCREEN_WIDTH 640
@@ -97,6 +99,12 @@ int FW(int i)
     return FB(i)|(FB(i+1)<<8);
 }
 
+#ifdef PCAT
+#include "fpu287.h"
+#include "pcat.h"
+#include "pchd.h"
+#endif
+
 int EndsWith(char* s, char* e)
 {
     int n=0;
@@ -147,6 +155,8 @@ void BaseName(char* path, char* out)
     out[n]=0;
 }
 
+#include "pcfat.h"
+
 // Puts the image in fbuf into drive d. name: the file it came from (it is
 // saved back there); a downloaded or dropped one is saved in disks/.
 int InsertBuffer(int d, char* name, int fromFile)
@@ -188,6 +198,115 @@ int InsertBuffer(int d, char* name, int fromFile)
     return 1;
 }
 
+void SetDiskName(int d, char* path)
+{
+    int k=0;
+    while(path[k]!=0&&k<255)
+    {
+        dskName[d*256+k]=path[k];
+        k++;
+    }
+    dskName[d*256+k]=0;
+}
+
+// writes drive d's disk to its file (in a page: the page's storage) and
+// lists it for the menu's O; 1 done
+int SaveDisk(int d)
+{
+    char path[256];
+    char m[300];
+    snprintf(path,256,"%s",&dskName[d*256]);
+    FILE* f=fopen(path,"wb");
+    if(f==0)
+    {
+        snprintf(m,300,"cannot write %s",path);
+        Osd(m);
+        return 0;
+    }
+    char* b=(char*)malloc(dskSize[d]);
+    for(int i=0;i<dskSize[d];i++)b[i]=dsk[d*DISK_MAX+i];
+    fwrite((void*)b,1,dskSize[d],f);
+    fclose(f);
+    free((void*)b);
+    dskDirty[d]=0;
+    ListAdd(path);
+    return 1;
+}
+
+// N: an empty formatted disk of format k in drive d, saved at once as
+// disks/newN.img (the first N free)
+void NewDisk(int d, int k)
+{
+    char path[256];
+    int n=1;
+    while(n<1000)
+    {
+        snprintf(path,256,"disks/new%d.img",n);
+        FILE* f=fopen(path,"rb");
+        if(f==0)break;
+        fclose(f);
+        n++;
+    }
+    FatFormat(d,k);
+    SetDiskName(d,path);
+    SaveDisk(d);
+    newKind=k;
+    char m[300];
+    snprintf(m,300,"%c: a new empty %dK disk, saved as %s",'A'+d,fmtSize[k]/1024,path);
+    Osd(m);
+}
+
+// a file for drive d (dropped, picked, typed or downloaded; in fbuf): a
+// disk image goes into the drive, any other file is copied to the root
+// folder of the disk in it (a new empty one if the drive is empty), and
+// that disk is saved
+int TakeFile(int d, char* name, int fromFile)
+{
+    if(IsZip()!=0)
+    {
+        if(UnzipBest()!=0)return InsertBuffer(d,zipName,0);
+    }
+    else
+    {
+        int image=KnownName(name);
+        if(fbLen<=DISK_MAX)
+        {
+            // a floppy's size and a boot sector: an image whatever its name
+            int sz=0;
+            for(int k=0;k<4;k++)
+            {
+                if(fbLen==fmtSize[k])sz=1;
+            }
+            if((fbLen==163840)|(fbLen==184320)|(fbLen==327680))sz=1;
+            if(sz!=0)
+            {
+                if((FB(510)==0x55)&(FB(511)==0xAA))image=1;
+                if((FB(0)==0xEB)|(FB(0)==0xE9))image=1;
+            }
+        }
+        if(image!=0)
+        {
+            if(InsertBuffer(d,name,fromFile)==0)return 0;
+#ifdef __JS__
+            // a page keeps it in its storage (O opens it again)
+            if(listing!=0)SaveDisk(d);
+#else
+            if(fromFile!=0)ListAdd(name);
+#endif
+            return 1;
+        }
+    }
+    if(fbLen>DISK_MAX)
+    {
+        Osd("the file is bigger than a floppy");
+        return 0;
+    }
+    if(dskSize[d]==0)NewDisk(d,newKind);
+    if(FatAddFile(d,name)==0)return 0;
+    SaveDisk(d);
+    return 1;
+}
+
 int InsertFile(int d, char* path)
 {
     if(ReadWholeFile(path)==0)
@@ -197,7 +316,7 @@ int InsertFile(int d, char* path)
         Osd(m);
         return 0;
     }
-    return InsertBuffer(d,path,1);
+    return TakeFile(d,path,1);
 }
 
 void Eject(int d)
@@ -216,27 +335,22 @@ void SaveDisks()
     {
         if(dskSize[d]>0&&dskDirty[d]!=0)
         {
-            char path[256];
-            snprintf(path,256,"%s",&dskName[d*256]);
-            FILE* f=fopen(path,"wb");
-            char m[128];
-            if(f==0)
-            {
-                snprintf(m,128,"cannot write %s",path);
-                Osd(m);
-                return;
-            }
-            char* b=(char*)malloc(dskSize[d]);
-            for(int i=0;i<dskSize[d];i++)b[i]=dsk[d*DISK_MAX+i];
-            fwrite((void*)b,1,dskSize[d],f);
-            fclose(f);
-            free((void*)b);
-            dskDirty[d]=0;
-            snprintf(m,128,"saved %s",path);
+            if(SaveDisk(d)==0)return;
+            char m[300];
+            snprintf(m,300,"saved %s",&dskName[d*256]);
             Osd(m);
             n++;
         }
     }
+#ifdef PCAT
+    if(HdSave()!=0)
+    {
+        char hm[300];
+        snprintf(hm,300,"saved %s",hdName);
+        Osd(hm);
+        n++;
+    }
+#endif
     if(n==0)Osd("no disk has changed");
 }
 
@@ -264,10 +378,7 @@ void MachineReset()
     PitReset();
     DmaReset();
     FdcReset();
-    picIrr=0;
-    picIsr=0;
-    picImr=255;
-    picIcw=0;
+    PicReset();
     irqLine=0;
     kbdHead=0;
     kbdTail=0;
@@ -279,6 +390,11 @@ void MachineReset()
     cgaFull=1;
     if(vgaOn!=0)VgaReset();
     SoundInit();
+#ifdef PCAT
+    AtReset();
+    HdReset();
+    FpuReset();
+#endif
 }
 
 void PowerOn()
@@ -286,6 +402,11 @@ void PowerOn()
     for(int i=0;i<0xA0000;i++)mem[i]=0;
     for(int i=0xA0000;i<0xFE000;i++)mem[i]=255;
     for(int i=0xB8000;i<0xC0000;i++)mem[i]=0;
+#ifdef PCAT
+    for(int i=0x100000;i<EXT_TOP;i++)mem[i]=0;
+    AtRomMake();
+    CmosSetup();
+#endif
     if(vgaOn!=0)
     {
         VgaRomMake();
@@ -306,6 +427,9 @@ int cpuMHz=0;
 
 void SetCpu(int mhz)
 {
+#ifdef PCAT
+    if(mhz==0)mhz=6;
+#endif
     cpuMHz=mhz;
     if(mhz==0)
     {
@@ -333,6 +457,9 @@ void RunFrame(int render, int audio)
         if(pitIrqAt<t)t=pitIrqAt;
         if(kbdAt<t)t=kbdAt;
         if(fdcAt<t)t=fdcAt;
+#ifdef PCAT
+        if(hdAt<t)t=hdAt;
+#endif
         if(t>cT)CpuRun(t);
         if(cT>=pitIrqAt)
         {
@@ -341,8 +468,14 @@ void RunFrame(int render, int audio)
         }
         if(cT>=kbdAt)KbdEvent();
         if(cT>=fdcAt)FdcEvent();
+#ifdef PCAT
+        if(cT>=hdAt)HdEvent();
+#endif
     }
     SoundFrame(audio);
+#ifdef PCAT
+    AtFrame();
+#endif
     if(render!=0)VideoFrame();
     if(vgaOn!=0)VgaNextFrame();
     DmaRefresh();
@@ -353,6 +486,9 @@ void RunFrame(int render, int audio)
     if(pitIrqAt!=NEVER)pitIrqAt=pitIrqAt-FRAME_T;
     if(kbdAt!=NEVER)kbdAt=kbdAt-FRAME_T;
     if(fdcAt!=NEVER)fdcAt=fdcAt-FRAME_T;
+#ifdef PCAT
+    if(hdAt!=NEVER)hdAt=hdAt-FRAME_T;
+#endif
     PitRebase();
     frameNo++;
 }
@@ -671,7 +807,7 @@ void PollDownload()
         if(fbLen>0)free((void*)fbuf);
         fbuf=b;
         fbLen=n;
-        InsertBuffer(dlDrive,dlName,0);
+        TakeFile(dlDrive,dlName,0);
         return;
     }
     // a network error (in a page also: the site doesn't allow downloads
@@ -712,7 +848,7 @@ void PollDrops()
             if(fbLen>0)free((void*)fbuf);
             fbuf=b;
             fbLen=n;
-            InsertBuffer(d,dropWhat,0);
+            TakeFile(d,dropWhat,0);
             pickDrive=-1;
         }
         if(k==DROP_FILE)InsertFile(d,dropWhat);
@@ -820,11 +956,42 @@ void SwapDrives()
     Osd("drives A and B swapped");
 }
 
+// N and O: 1 the new disk's size, 2 the saved disks
+int subMenu=0;
+
+void SubKey(int c)
+{
+    int k=c-'1';
+    if(subMenu==1)
+    {
+        if((k>=0)&&(k<4))
+        {
+            subMenu=0;
+            NewDisk(dropDrive,k);
+        }
+        return;
+    }
+    if((k>=0)&&(k<listN))
+    {
+        subMenu=0;
+        char path[256];
+        snprintf(path,256,"%s",&listPath[k*256]);
+        InsertFile(dropDrive,path);
+    }
+}
+
 void MenuKey(int c)
 {
     if(c>='A'&&c<='Z')c=c+32;
     menuOn=0;
-    if(c=='a')OpenPrompt(0);
+    if(c=='n')subMenu=1;
+    else if(c=='o')
+    {
+        ListRead();
+        ListCheck();
+        subMenu=2;
+    }
+    else if(c=='a')OpenPrompt(0);
     else if(c=='b')OpenPrompt(1);
     else if(c=='1')Eject(0);
     else if(c=='2')Eject(1);
@@ -832,8 +999,8 @@ void MenuKey(int c)
     else if(c=='d')
     {
         dropDrive=1-dropDrive;
-        if(dropDrive==0)Osd("dropped disks go into drive A");
-        else Osd("dropped disks go into drive B");
+        if(dropDrive==0)Osd("new, stored and dropped disks and files go to drive A");
+        else Osd("new, stored and dropped disks and files go to drive B");
     }
     else if(c=='w')SaveDisks();
     else if(c=='r')
@@ -843,8 +1010,12 @@ void MenuKey(int c)
     }
     else if(c=='c')
     {
-        // 8088, 286 at 6, 8, 10 MHz; a reset when the CPU changes
+        // 8088, 286 at 6, 8, 10 MHz; a reset when the CPU changes (the AT:
+        // the 286's speeds)
         int was=cpu286;
+#ifdef PCAT
+        if(cpuMHz>=10)cpuMHz=0;
+#endif
         if(cpuMHz==0)SetCpu(6);
         else if(cpuMHz<8)SetCpu(8);
         else if(cpuMHz<10)SetCpu(10);
@@ -913,34 +1084,77 @@ void DrawMenu()
 {
     int c=0xffc0c0c0;
     ORect(30,14,580,174,0xf0102040);
+#ifdef PCAT
+    OT("IBM PC/AT IN SCINC          F12 or Esc: back to the PC",40,20,0xffffff60);
+#else
     OT("IBM PC/XT IN SCINC          F12 or Esc: back to the PC",40,20,0xffffff60);
+#endif
     DriveLine(0,38);
     DriveLine(1,50);
 #ifdef __JS__
-    OT("   (A, B: pick a file; or drop one on the page)",40,62,c);
+    OT("   (A, B: pick a file. Drop on the page: a disk image, or any",40,62,c);
 #else
-    OT("   (A, B: type a file name or URL; or drop one on the window)",40,62,c);
+    OT("   (A, B: type a file name or URL. Drop on the window: a disk image, or any",40,62,c);
 #endif
-    OT("1  eject A        2  eject B        X  swap A and B",40,78,c);
-    if(dropDrive==0)OT("D  dropped and pasted disks go into: A",40,90,c);
-    else OT("D  dropped and pasted disks go into: B",40,90,c);
-    OT("W  write the changed disks back to their files",40,102,c);
-    OT("R  reset (cold boot)   Ctrl+Alt+Del in the PC: warm",40,114,c);
-    if(vgaOn!=0)OT("V  video: VGA (CGA: resets)",350,126,c);
-    else OT("V  video: CGA (VGA: resets)",350,126,c);
-    if(turbo!=0)OT("T  turbo: on (F11)",40,126,c); else OT("T  turbo: off (F11)",40,126,c);
-    if(soundOn!=0)OT("S  sound: on",40,138,c); else OT("S  sound: off",40,138,c);
+    OT("   other file: it is copied to the root folder of the disk in the drive)",40,72,c);
+    OT("1  eject A        2  eject B        X  swap A and B",40,86,c);
+    OT("N  new empty disk     O  open a saved disk",40,98,c);
+    if(dropDrive==0)OT("D  new, saved, dropped, pasted disks and files go to: A",40,110,c);
+    else OT("D  new, saved, dropped, pasted disks and files go to: B",40,110,c);
+    OT("W  write the changed disks back to their files",40,122,c);
+    OT("R  reset (cold boot)   Ctrl+Alt+Del in the PC: warm",40,134,c);
+    if(vgaOn!=0)OT("V  video: VGA (CGA: resets)",350,146,c);
+    else OT("V  video: CGA (VGA: resets)",350,146,c);
+    if(turbo!=0)OT("T  turbo: on (F11)",40,146,c); else OT("T  turbo: off (F11)",40,146,c);
+    if(soundOn!=0)OT("S  sound: on",40,158,c); else OT("S  sound: off",40,158,c);
     char cm[64];
     if(cpuMHz==0)snprintf(cm,64,"C  CPU: 8088, 4.77 MHz");
     else snprintf(cm,64,"C  CPU: 80286, %d MHz",cpuMHz);
-    OT(cm,350,138,c);
+    OT(cm,350,158,c);
 #ifdef PC_DROP
-    OT("P  paste: a link to a disk, or text to type",40,150,c);
+    OT("P  paste: a link to a disk, or text to type",40,170,c);
 #endif
 #ifndef __JS__
     char m[64];
     snprintf(m,64,"PgUp/PgDn  window scale: %d",winScale);
-    OT(m,40,162,c);
+    OT(m,350,170,c);
+#endif
+}
+
+void DrawSub()
+{
+    int c=0xffc0c0c0;
+    char m[300];
+    char base[256];
+    ORect(30,14,580,174,0xf0102040);
+    if(subMenu==1)
+    {
+        snprintf(m,300,"A NEW EMPTY DISK FOR DRIVE %c:            Esc: back",'A'+dropDrive);
+        OT(m,40,20,0xffffff60);
+        OT("1  360K (5.25 inch, double density)",40,40,c);
+        OT("2  720K (3.5 inch, double density)",40,52,c);
+        OT("3  1.2M (5.25 inch, high density)",40,64,c);
+        OT("4  1.44M (3.5 inch, high density)",40,76,c);
+        OT("It is formatted for DOS, and saved as disks/newN.img at once",40,100,c);
+#ifdef __JS__
+        OT("(in the page's storage: the Files button). Drop files on the page",40,112,c);
+        OT("to copy them onto it.",40,124,c);
+#else
+        OT("Drop files on the window to copy them onto it.",40,112,c);
+#endif
+        return;
+    }
+    snprintf(m,300,"SAVED DISKS, INTO DRIVE %c:               Esc: back",'A'+dropDrive);
+    OT(m,40,20,0xffffff60);
+    if(listN==0)OT("none yet: N makes one; W saves the changed ones",40,40,c);
+    for(int i=0;i<listN;i++)
+    {
+        BaseName(&listPath[i*256],base);
+        snprintf(m,300,"%d  %s (%dK)",i+1,base,listSize[i]/1024);
+        OT(m,40,40+i*12,c);
+    }
+#ifdef __JS__
+    OT("(kept in the page's storage: the Files button above lists them)",40,160,c);
 #endif
 }
 
@@ -971,6 +1185,7 @@ void DrawPrompt()
 void DrawOverlay()
 {
     if(menuOn!=0)DrawMenu();
+    if(subMenu!=0)DrawSub();
     if(prompt>=0)DrawPrompt();
     if(osdFrames>0)
     {
@@ -1042,7 +1257,7 @@ void ShowScreen()
 {
     if(FitWindow()==0)return;
     int ov=0;
-    if(menuOn!=0||prompt>=0||osdFrames>0)ov=1;
+    if(menuOn!=0||subMenu!=0||prompt>=0||osdFrames>0)ov=1;
     if(dispChanged==0&&ov==0&&ovLast==0)return;
     ovLast=ov;
     dispChanged=0;
@@ -1073,6 +1288,8 @@ void HandleEvents()
             {
                 // F12: the menu (a Shift held for the PC is let go)
                 menuOn=1-menuOn;
+                if(subMenu!=0)menuOn=0;
+                subMenu=0;
                 prompt=-1;
                 KeysUp();
                 continue;
@@ -1080,6 +1297,16 @@ void HandleEvents()
             if(prompt>=0)
             {
                 PromptKey(k);
+                continue;
+            }
+            if(subMenu!=0)
+            {
+                if(k==1000)
+                {
+                    subMenu=0;
+                    menuOn=1;
+                }
+                else charNeeded=1;
                 continue;
             }
             if(menuOn!=0)
@@ -1107,6 +1334,10 @@ void HandleEvents()
         else if(ev.type=='CHAR')
         {
             if(prompt>=0)PromptChar(ev.x);
+            else if(subMenu!=0)
+            {
+                if(charNeeded!=0)SubKey(ev.x);
+            }
             else if(menuOn!=0)
             {
                 if(charNeeded!=0)MenuKey(ev.x);
@@ -1116,7 +1347,7 @@ void HandleEvents()
         }
         else if(ev.type=='KBUP')
         {
-            if(menuOn!=0||prompt>=0)continue;
+            if(menuOn!=0||subMenu!=0||prompt>=0)continue;
             if(ev.x==3004||ev.x==3005)shiftHeld=0;
             int s=ScanCode(ev.x);
             if(s==0||keyDown[s]==0)
@@ -1184,10 +1415,19 @@ void DumpCpu()
     printf("CS:IP %04x:%04x op %02x  AX %04x BX %04x CX %04x DX %04x SP %04x BP %04x SI %04x DI %04x\n",
         sr[1],cpuIP,mem[((sr[1]<<4)+cpuIP)&0xFFFFF],rg[0],rg[3],rg[1],rg[2],rg[4],rg[5],rg[6],rg[7]);
     printf("DS %04x ES %04x SS %04x fl %04x halted %d  PIC irr %02x isr %02x imr %02x  mode %02x\n",
-        sr[3],sr[0],sr[2],fl,halted,picIrr,picIsr,picImr,cgaMode);
+        sr[3],sr[0],sr[2],fl,halted,picIrr[0],picIsr[0],picImr[0],cgaMode);
+#ifdef PCAT
+    printf("MSW %04x CPL %d  A20 %d  PIC2 irr %02x isr %02x imr %02x  TR %04x LDTR %04x\n",
+        msw,cpl,a20,picIrr[1],picIsr[1],picImr[1],trS,ldtS);
+    printf("FPU cw %04x sw %04x tags %04x  st0 %g st1 %g\n",fcw,FpSw(),FpTag(),fr[ftop],fr[(ftop+1)&7]);
+#endif
 }
 
 // ---------------------------------------------------------------- main
+
+char keyText[8192];
+char dropFiles[1024];       // -F: files dropped at frame -K (or -J's)
+int dropFrame[4];
 
 int NumArg(char* v)
 {
@@ -1209,20 +1449,74 @@ int main(int argc, pchar* argv)
     int dumpAt=0;           // -d N: run N frames without a window, print the screen
     int shotAt=0;           // -S N: save a picture at frame N and quit
     char* keys="";          // -k text: typed after the boot ('|' is Enter)
+#ifdef PCAT
+    SetCpu(6);
+    RtcFromHost();
+#endif
     int keyFrom=1900;       // -K N: from frame N (the prompt is up)
+    int aGiven=0;
+    int nDrops=0;
+    int dropAt=-1;          // -J N: the next -F files dropped at frame N (else -K's)
+    char* hdPath="";
+    int saveAtEnd=0;        // -W: with -d, write the changed disks at the end
     for(int i=1;i<argc;i++)
     {
         char* a=argv[i];
         if(a[0]=='-'&&i+1<argc)
         {
             int used=1;
-            if(a[1]=='a')diskA=argv[i+1];
+            if(a[1]=='a')
+            {
+                diskA=argv[i+1];
+                aGiven=1;
+            }
             else if(a[1]=='b')diskB=argv[i+1];
             else if(a[1]=='s')scale=NumArg(argv[i+1]);
             else if(a[1]=='d')dumpAt=NumArg(argv[i+1]);
             else if(a[1]=='S')shotAt=NumArg(argv[i+1]);
-            else if(a[1]=='k')keys=argv[i+1];
+            else if(a[1]=='k')
+            {
+                // -k @file: the text from a file (Scinc keeps only about
+                // 512 bytes of arguments in all)
+                keys=argv[i+1];
+                if(keys[0]=='@')
+                {
+                    keyText[0]=0;
+                    if(ReadWholeFile(&keys[1])!=0)
+                    {
+                        int n=0;
+                        while(n<fbLen&&n<8191)
+                        {
+                            int c=fbuf[n];
+                            if(c==10)c='|';
+                            keyText[n]=c;
+                            n++;
+                        }
+                        keyText[n]=0;
+                    }
+                    keys=keyText;
+                }
+            }
             else if(a[1]=='K')keyFrom=NumArg(argv[i+1]);
+            else if(a[1]=='J')dropAt=NumArg(argv[i+1]);
+            else if(a[1]=='F')
+            {
+                // -F file: dropped at frame -K, or the -J before it (as on
+                // the window; up to 4)
+                if(nDrops<4)
+                {
+                    snprintf(&dropFiles[nDrops*256],256,"%s",argv[i+1]);
+                    dropFrame[nDrops]=dropAt;
+                    nDrops++;
+                }
+            }
+#ifdef PCAT
+            else if(a[1]=='h'&&a[2]=='d')
+            {
+                // -hd image: drive C (and A empty, unless -a says)
+                hdPath=argv[i+1];
+            }
+#endif
             else used=0;
             if(used!=0)
             {
@@ -1250,13 +1544,33 @@ int main(int argc, pchar* argv)
             if(a[1]=='v')vgaOn=1;
             if(a[1]=='f')turbo=1;
             if(a[1]=='q')soundOn=0;
+            if(a[1]=='W')saveAtEnd=1;
+#ifdef PCAT
+            if(a[1]=='n')fpuOn=0;
+#endif
         }
     }
+#ifdef PCAT
+    if(hdPath[0]!=0)
+    {
+        if(HdLoad(hdPath)==0)
+        {
+            printf("cannot read %s\n",hdPath);
+            return 1;
+        }
+        if(aGiven==0)diskA="";
+    }
+#endif
     for(int i=0;keys[i]!=0;i++)
     {
         if(keys[i]=='|')keys[i]=10;
     }
     CpuTables();
+#ifdef PCAT
+    FpuInitTables();
+    // GLaBIOS learns of the coprocessor from the XT's switch SW1-2
+    if(fpuOn!=0)ppiSwLow=ppiSwLow|2;
+#endif
 #ifdef __JS__
     cgaYs=2;
 #endif
@@ -1267,21 +1581,35 @@ int main(int argc, pchar* argv)
         printf("roms/glabios.rom is missing (run from the pcxt folder)\n");
         return 1;
     }
+#ifdef PCAT
+    // the model byte: an AT (FCh); the ROM's checksum (its last byte) kept
+    mem[0xFFFFF]=(mem[0xFFFFF]+mem[0xFFFFE]-0xFC)&255;
+    mem[0xFFFFE]=0xFC;
+#endif
     dskSize[0]=0;
     dskSize[1]=0;
     dskName[0]=0;
     dskName[256]=0;
     dskDirty[0]=0;
     dskDirty[1]=0;
+    dskChanged[0]=0;
+    dskChanged[1]=0;
     for(int i=0;i<128;i++)keyDown[i]=0;
     if(dumpAt>0)
     {
         // test mode: no window; run, then print the screen and the CPU
         if(diskA[0]!=0)InsertFile(0,diskA);
         if(diskB[0]!=0)InsertFile(1,diskB);
+        listing=1;
         float t0=Time();
         for(int f=0;f<dumpAt;f++)
         {
+            for(int j=0;j<nDrops;j++)
+            {
+                int at=dropFrame[j];
+                if(at<0)at=keyFrom;
+                if(f==at)InsertFile(dropDrive,&dropFiles[j*256]);
+            }
             if(f==keyFrom)
             {
                 TypeText(keys);
@@ -1294,6 +1622,7 @@ int main(int argc, pchar* argv)
         printf("%d frames in %.2f s: %.2fx real time\n",dumpAt,dt,dumpAt/59.92/dt);
         DumpText();
         DumpCpu();
+        if(saveAtEnd!=0)SaveDisks();
         return 0;
     }
     if(scale<1)scale=1;
@@ -1335,8 +1664,9 @@ int main(int argc, pchar* argv)
     if(diskA[0]!=0)InsertFile(0,diskA);
     if(diskB[0]!=0)InsertFile(1,diskB);
 #endif
+    listing=1;
 #ifdef __JS__
-    Osd("F12: the menu (disks, reset, turbo); drop a disk image on the page");
+    Osd("F12: the menu (disks, reset, turbo); drop a disk image or files on the page");
 #else
     Osd("F12: the menu (disks, reset, turbo, sound)");
 #endif

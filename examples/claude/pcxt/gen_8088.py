@@ -11,8 +11,27 @@ CLTS), and the 286's ways: PUSH SP pushes the old SP, shift counts are
 taken mod 32, flags 12-15 read as 0, a divide error comes back to the
 DIV, IDIV takes -128 and -32768 quotients, a word at offset FFFFh is
 exception 13, undefined opcodes and register operands that must be
-memory are exception 6. Protected mode is not there (LMSW keeps the PE
-bit but nothing changes).
+memory are exception 6.
+
+With FPU defined the ESC instructions (D8h-DFh) go to the machine's
+coprocessor, FpuEsc(opcode, ModR/M) with the address decoded (fpu287.h).
+
+With PMODE defined (the AT, pcat286.cpp: pcmachine.h defines it, and AMASK
+for the A20 gate) the 286's protected mode is compiled in: descriptor
+caches (sb, slim, sacc) loaded through the GDT and LDT, limit and access
+checks on every segment access (the fast paths keep a limit per segment
+for reads and writes, -1 when only the slow path's checks will do), CPL
+and IOPL, call gates with parameter copy and the inner stack from the TSS,
+interrupt, trap and task gates, task switches (JMP, CALL, INT, IRET with
+NT; the 286 TSS, busy bits, the back link), the faults with error codes,
+double faults and the triple fault's shutdown (CpuShutdown, the machine's),
+LAR LSL VERR VERW ARPL SLDT STR LLDT LTR, LOADALL, and #NM for the FPU
+with MSW's EM and TS. Without PMODE the XT's core is what it was: the
+same macros reduce to real mode (LMSW keeps the PE bit but nothing
+changes).
+
+Port I/O goes to the machine's PortIn/PortOut, and a word to
+PortInW/PortOutW (the AT's hard disk has a 16 bit data port).
 
 One big switch over the opcodes in a loop. The common paths are inline:
 the ModR/M decoding (DecodeEA, a macro over tables), the ALU operations,
@@ -53,6 +72,7 @@ The including file must define, before including cpu8088.h:
                  data reads are RD
     WR(a, v)     write a byte (a block statement)
     int PortIn(int port);  void PortOut(int port, int v);   (byte ports)
+    int PortInW(int port);  void PortOutW(int port, int v); (word ports)
     int irqLine  nonzero while the interrupt controller has a request
     int IrqAck() the vector of the pending request (called when the CPU
                  takes it)
@@ -130,14 +150,72 @@ int cpuMul=256;     // the 286's time for 8088 cycles, in 256ths
 int cyAcc=0;        // the fraction of a cycle left over (286)
 int cpuC0=0;        // the time the unscaled count started at (286)
 int cpuLim=0;       // the end of the time slice, unscaled
+int pe=0;           // protected mode (the MSW's PE bit; PMODE only)
+int cpl=0;          // the privilege level (protected mode)
+int sb[4];          // the segments' descriptor caches: base,
+int slim[4];        //  limit,
+int sacc[4];        //  access byte; and for the fast paths the largest
+int rlb[4];         //  offset a byte may be read at (-1: always the slow
+int rlw[4];         //  path, which checks), a word below rlw; the same
+int wlb[4];         //  for writes
+int wlw[4];
+int faultE=-1;      // the exception's error code (protected mode), or -1
+int ldtS=0;         // LDTR: selector, base, limit
+int ldtB=0;
+int ldtL=0;
+int trS=0;          // TR
+int trB=0;
+int trL=0;
 
 #ifndef AMASK
 #define AMASK 1048575
 #endif
 #define FAULTEXIT return;
 void DivErr();
+int LoadSeg(int s, int v);
+int SegChk(int s, int o, int n, int wr);
+void PmInt(int n, int e, int kind);
+void CpuShutdown();
+#ifdef FPU
+void FpuEsc(int o, int m);
+#endif
+void PmJmp(int v, int off);
+void PmCall(int v, int off);
+void PmRet(int n);
+void PmIret();
+void Arpl(int m);
+#ifdef PMODE
+// the segment's base, from its descriptor cache
+#define SB(s) sb[s]
+// the fast paths: the offset is inside the segment (else the slow path
+// checks it, PMCHK, and may fault)
+#define ROKB(s,o) ((o)<=rlb[s])
+#define ROKW(s,o) ((o)<rlw[s])
+#define WOKW(s,o) ((o)<wlw[s])
+#define PMCHK(s,o,n,w) if(pe!=0){ if(SegChk(s,o,n,w)!=0){ FAULTEXIT } }
+// a segment register loaded (DS ES SS: the checks of protected mode)
+#define SETSR(s,v) { int sv_=(v); if(pe!=0){ if(LoadSeg(s,sv_)!=0){ FAULTEXIT } } else { sr[s]=sv_; sb[s]=sv_<<4; } }
+#define SETCS(v) { sr[1]=(v); sb[1]=sr[1]<<4; csb=sb[1]; }
+#define CSB_SYNC
+// IN OUT CLI STI: CPL <= IOPL; HLT, LMSW...: CPL 0
+#define IOCHK if(pe!=0){ if(cpl>((fl>>12)&3)){ faultN=13; faultE=0; FAULTEXIT } }
+#define CPL0CHK if(pe!=0){ if(cpl!=0){ faultN=13; faultE=0; FAULTEXIT } }
+#else
+#define SB(s) (sr[s]<<4)
+#define ROKW(s,o) ((o)!=65535)
+#define WOKW(s,o) ((o)!=65535)
+#define PMCHK(s,o,n,w) { }
+#define SETSR(s,v) { sr[s]=(v); }
+#define SETCS(v) { sr[1]=(v); csb=sr[1]<<4; }
+#define CSB_SYNC csb=sr[1]<<4;
+#define IOCHK { }
+#define CPL0CHK { }
+#endif
+#ifndef RAMFAST
+#define RAMFAST(a) ((a)<0x9FFFF)
+#endif
 // x=Pop(), but the instruction stops if the pop faults (286)
-#define POP(x) { int po_=rg[4]; if(po_==65535){ if(cpu286!=0){ faultN=13; FAULTEXIT } x=RD(PH(2,65535))|(RD(PH(2,0))<<8); } else x=RD16(((sr[2]<<4)+po_)&AMASK); rg[4]=(po_+2)&65535; }
+#define POP(x) { int po_=rg[4]; if(ROKW(2,po_))x=RD16((SB(2)+po_)&AMASK); else { PMCHK(2,po_,2,0) if(po_==65535){ if(cpu286!=0){ faultN=13; FAULTEXIT } x=RD(PH(2,65535))|(RD(PH(2,0))<<8); } else x=RD16((SB(2)+po_)&AMASK); } rg[4]=(po_+2)&65535; }
 // Push(x) inline (the instruction stops if it faults)
 #define PUSH(x) { int pv_=(x); rg[4]=(rg[4]-2)&65535; WW(2,rg[4],pv_) }
 
@@ -152,7 +230,7 @@ void DivErr();
 #define OF 2048
 #define ARITH 2261      // O S Z A P C
 
-#define PH(s,o) (((sr[s]<<4)+((o)&65535))&AMASK)
+#define PH(s,o) ((SB(s)+((o)&65535))&AMASK)
 #define RB(s,o) RD(PH(s,o))
 #define RW(s,o) (RD(PH(s,o))|(RD(PH(s,(o)+1))<<8))
 // a word at physical address a, not in A0000-BFFFF (the machine may
@@ -169,15 +247,29 @@ void DivErr();
 #define WRFAST16(a,v) { }
 #endif
 // data reads (operands, string sources): video memory goes to BusRd
-#define LB(x,s,o) { int la_=PH(s,o); if((la_>>17)==5)x=BusRd(la_); else x=RD(la_); }
-// a word at offset FFFFh: exception 13 on the 286 (the 8088 wraps)
-#define LW(x,s,o) { int lwo_=(o)&65535; int lwa_=((sr[s]<<4)+lwo_)&AMASK; if((lwa_<0x9FFFF)&(lwo_!=65535))x=RD(lwa_)|(RD(lwa_+1)<<8); else { LWSLOW(x,s,lwo_) } }
-#define LWSLOW(x,s,o) { int lb_=0; int lc_=0; if(cpu286!=0){ if((o)==65535){ faultN=13; FAULTEXIT } } LB(lb_,s,o) LB(lc_,s,(o)+1) x=lb_|(lc_<<8); }
+// a byte, without the segment's checks
+#define LBR(x,s,o) { int la_=PH(s,o); if((la_>>17)==5)x=BusRd(la_); else x=RD(la_); }
+#ifdef PMODE
+#define LB(x,s,o) { int lbo_=(o)&65535; int la_=(sb[s]+lbo_)&AMASK; if(((la_>>17)==5)|(lbo_>rlb[s])){ PMCHK(s,lbo_,1,0) if((la_>>17)==5)x=BusRd(la_); else x=RD(la_); } else x=RD(la_); }
+#define WB(s,o,v) { int wbo_=(o)&65535; if(wbo_>wlb[s]){ PMCHK(s,wbo_,1,1) } WR((sb[s]+wbo_)&AMASK,v) }
+#else
+#define LB(x,s,o) LBR(x,s,o)
 #define WB(s,o,v) WR(PH(s,o),v)
-#define WW(s,o,v) { int ww_=(v); int wwo_=(o)&65535; int wwa_=((sr[s]<<4)+wwo_)&AMASK; if((wwo_!=65535)&WFAST(wwa_)){ WRFAST16(wwa_,ww_) } else if(wwo_==65535){ if(cpu286!=0){ faultN=13; FAULTEXIT } WR(PH(s,65535),ww_&255) WR(PH(s,0),ww_>>8) } else { WR16(wwa_,ww_) } }
+#endif
+// a word at offset FFFFh: exception 13 on the 286 (the 8088 wraps)
+#define LW(x,s,o) { int lwo_=(o)&65535; int lwa_=(SB(s)+lwo_)&AMASK; if(RAMFAST(lwa_)&ROKW(s,lwo_))x=RD(lwa_)|(RD(lwa_+1)<<8); else { LWSLOW(x,s,lwo_) } }
+#define LWSLOW(x,s,o) { int lb_=0; int lc_=0; PMCHK(s,o,2,0) if(cpu286!=0){ if((o)==65535){ faultN=13; FAULTEXIT } } LBR(lb_,s,o) LBR(lc_,s,(o)+1) x=lb_|(lc_<<8); }
+#define WW(s,o,v) { int ww_=(v); int wwo_=(o)&65535; int wwa_=(SB(s)+wwo_)&AMASK; if(WOKW(s,wwo_)&WFAST(wwa_)){ WRFAST16(wwa_,ww_) } else { PMCHK(s,wwo_,2,1) if(wwo_==65535){ if(cpu286!=0){ faultN=13; FAULTEXIT } WR(PH(s,65535),ww_&255) WR(PH(s,0),ww_>>8) } else { WR16(wwa_,ww_) } } }
 #define GET8(r) ((rg[(r)&3]>>(((r)&4)<<1))&255)
 #define SET8(r,v) { int i8_=(r)&3; int s8_=((r)&4)<<1; rg[i8_]=(rg[i8_]&(65280>>s8_))|((v)<<s8_); }
 #define FB(x) { x=RD((csb+ip)&AMASK); ip=(ip+1)&65535; }
+// ESC: the coprocessor's (FPU: the machine has one), else the 8088's
+// memory read of the operand
+#ifdef FPU
+#define FPUESC(o) if(m<192){ DecodeEA(m); } FpuEsc(o,m);
+#else
+#define FPUESC(o) if(m<192){ DecodeEA(m); LB(v,eaSeg,eaOff) }
+#endif
 #define FW(x) { x=RD((csb+ip)&AMASK)|(RD((csb+((ip+1)&65535))&AMASK)<<8); ip=(ip+2)&65535; }
 
 void CpuTables()
@@ -212,6 +304,33 @@ void CpuReset()
     sr[1]=0xFFFF;
     sr[2]=0;
     sr[3]=0;
+    for(int i=0;i<4;i++)
+    {
+        sb[i]=sr[i]<<4;
+        slim[i]=65535;
+        sacc[i]=0x93;
+        rlb[i]=65535;
+        rlw[i]=65535;
+        wlb[i]=65535;
+        wlw[i]=65535;
+    }
+    sacc[1]=0x9B;
+    csb=sb[1];
+    pe=0;
+    cpl=0;
+    faultE=-1;
+    ldtS=0;
+    ldtB=0;
+    ldtL=0;
+    trS=0;
+    trB=0;
+    trL=0;
+    dtr[0]=0xFFFF;
+    dtr[1]=0;
+    dtr[2]=0;
+    dtr[3]=0x3FF;
+    dtr[4]=0;
+    dtr[5]=0;
     ip=0;
     flTop=0xF000;
     if(cpu286!=0)flTop=0;
@@ -226,6 +345,14 @@ void CpuReset()
 
 void SetFlags(int v)
 {
+    if(pe!=0)
+    {
+        int m=0x4DD5;
+        if(cpl==0)m=m|0x3000;
+        if(cpl<=((fl>>12)&3))m=m|IFL;
+        fl=(fl&~m)|(v&m)|2;
+        return;
+    }
     fl=(v&0x0FD5)|flTop|2;
 }
 
@@ -258,13 +385,18 @@ int Pop()
 
 void Interrupt(int n)
 {
+    if(pe!=0)
+    {
+        PmInt(n,-1,0);
+        return;
+    }
     Push(fl);
     fl=fl&~(IFL|TFL);
     Push(sr[1]);
     Push(ip);
     int a=(idtBase+n*4)&AMASK;
     ip=RD(a)|(RD((a+1)&AMASK)<<8);
-    sr[1]=RD((a+2)&AMASK)|(RD((a+3)&AMASK)<<8);
+    SETCS(RD((a+2)&AMASK)|(RD((a+3)&AMASK)<<8))
     halted=0;
     cT+=51;
 }
@@ -552,7 +684,7 @@ for k in range(8):
 # opcodes on the 286
 for s in range(4):
     op(s * 8 + 6, 'Push(sr[%d]); cT+=14; ' % s)
-    pop = 'POP(v) sr[%d]=v; cT+=12; ' % s + ('inhibit=1; ' if s == 2 else '')
+    pop = ('POP(v) SETSR(%d,v) cT+=12; ' % s if s != 1 else 'POP(v) SETCS(v) cT+=12; ') + ('inhibit=1; ' if s == 2 else '')
     if s == 1:
         pop = 'if(cpu286!=0)Op0F(); else { %s} ' % pop
     op(s * 8 + 7, pop)
@@ -620,7 +752,7 @@ N286 = {
     0x60: 'Pusha(); cT+=17; ',
     0x61: 'Popa(); cT+=19; ',
     0x62: 'FB(m) Bound(m); cT+=13; ',
-    0x63: 'faultN=6; ',
+    0x63: 'FB(m) if(pe!=0){ Arpl(m); cT+=30; } else faultN=6; ',
     0x64: 'faultN=6; ',
     0x65: 'faultN=6; ',
     0x66: 'faultN=6; ',
@@ -665,7 +797,7 @@ op(0x8B, 'FB(m) ' + rm('rg[(m>>3)&7]=rg[m&7]; ', M16 + 'rg[(m>>3)&7]=v; ', 2, 12
 op(0x8C, 'FB(m) if(cpu286!=0){ if(m>=0xE0||(m&0x38)>=0x20){ faultN=6; break; } } v=sr[(m>>3)&3]; if(m<192)DecodeEA(m); ' + WRM16 + mem_t(2, 13))
 # LEA: a register operand (undefined) leaves the last address
 op(0x8D, 'FB(m) ' + UD_REG + 'if(m<192)DecodeEA(m); rg[(m>>3)&7]=eaOff; cT+=2; ')
-op(0x8E, 'FB(m) if(cpu286!=0){ k=(m>>3)&7; if(k==1||k>=4){ faultN=6; break; } } ' + RM16 + 'sr[(m>>3)&3]=v; if(((m>>3)&3)==2)inhibit=1; ' + mem_t(2, 12))
+op(0x8E, 'FB(m) if(cpu286!=0){ k=(m>>3)&7; if(k==1||k>=4){ faultN=6; break; } } ' + RM16 + 'SETSR((m>>3)&3,v) CSB_SYNC if(((m>>3)&3)==2)inhibit=1; ' + mem_t(2, 12))
 # (a fault at the write leaves SP popped, on the 286)
 op(0x8F, 'FB(m) ' + UD_REGFIELD + 'POP(v) sp0=rg[4]; if(m<192)DecodeEA(m); ' + WRM16 + mem_t(12, 25))
 
@@ -674,8 +806,8 @@ for r in range(1, 8):
     op(0x90 + r, 'v=rg[0]; rg[0]=rg[%d]; rg[%d]=v; cT+=3; ' % (r, r))
 op(0x98, 'if((rg[0]&128)!=0)rg[0]=rg[0]|65280; else rg[0]=rg[0]&255; cT+=2; ')
 op(0x99, 'if((rg[0]&32768)!=0)rg[2]=65535; else rg[2]=0; cT+=5; ')
-op(0x9A, 'FW(a) FW(b) Push(sr[1]); Push(ip); sr[1]=b; ip=a; cT+=36; ')
-op(0x9B, 'cT+=4; ')
+op(0x9A, 'FW(a) FW(b) if(pe!=0){ PmCall(b,a); cT+=36; continue; } Push(sr[1]); Push(ip); SETCS(b) ip=a; cT+=36; ')
+op(0x9B, 'if((msw&10)==10){ faultN=7; break; } cT+=4; ')
 op(0x9C, 'Push(fl); cT+=14; ')
 op(0x9D, 'POP(v) SetFlags(v); cT+=12; ')
 op(0x9E, 'fl=(fl&65280)|((rg[0]>>8)&0xD5)|2; cT+=4; ')
@@ -698,8 +830,8 @@ for r in range(8):
 
 RETN = 'FW(a) POP(v) ip=v; rg[4]=(rg[4]+a)&65535; cT+=24; '
 RET = 'POP(v) ip=v; cT+=20; '
-RETFN = 'FW(a) POP(v) POP(b) ip=v; sr[1]=b; rg[4]=(rg[4]+a)&65535; cT+=33; '
-RETF = 'POP(v) POP(b) ip=v; sr[1]=b; cT+=34; '
+RETFN = 'FW(a) if(pe!=0){ PmRet(a); cT+=33; continue; } POP(v) POP(b) ip=v; SETCS(b) rg[4]=(rg[4]+a)&65535; cT+=33; '
+RETF = 'if(pe!=0){ PmRet(0); cT+=34; continue; } POP(v) POP(b) ip=v; SETCS(b) cT+=34; '
 # C0 C1 C8 C9: shifts by an immediate, ENTER, LEAVE on the 186 and 286;
 # RET again on the 8088
 SHI8 = 'FB(m) ' + RM8 + 'FB(n) n=n&31; v=Shift((m>>3)&7,0,v,n); ' + WRM8 + 'cT+=5+n; '
@@ -708,18 +840,19 @@ op(0xC0, 'if(cpu286!=0){ %s} else { %s} ' % (SHI8, RETN))
 op(0xC1, 'if(cpu286!=0){ %s} else { %s} ' % (SHI16, RET))
 op(0xC2, RETN)
 op(0xC3, RET)
-op(0xC4, 'FB(m) ' + UD_REG + 'if(m<192)DecodeEA(m); LW(v,eaSeg,eaOff) LW(a,eaSeg,eaOff+2) rg[(m>>3)&7]=v; sr[0]=a; cT+=24; ')
-op(0xC5, 'FB(m) ' + UD_REG + 'if(m<192)DecodeEA(m); LW(v,eaSeg,eaOff) LW(a,eaSeg,eaOff+2) rg[(m>>3)&7]=v; sr[3]=a; cT+=24; ')
+op(0xC4, 'FB(m) ' + UD_REG + 'if(m<192)DecodeEA(m); LW(v,eaSeg,eaOff) LW(a,eaSeg,eaOff+2) SETSR(0,a) rg[(m>>3)&7]=v; cT+=24; ')
+op(0xC5, 'FB(m) ' + UD_REG + 'if(m<192)DecodeEA(m); LW(v,eaSeg,eaOff) LW(a,eaSeg,eaOff+2) SETSR(3,a) rg[(m>>3)&7]=v; cT+=24; ')
 op(0xC6, 'FB(m) ' + UD_REGFIELD + 'if(m<192)DecodeEA(m); FB(v) ' + WRM8 + mem_t(4, 10))
 op(0xC7, 'FB(m) ' + UD_REGFIELD + 'if(m<192)DecodeEA(m); FW(v) ' + WRM16 + mem_t(4, 14))
 op(0xC8, 'if(cpu286!=0){ FW(a) FB(b) Enter(a,b); cT+=11; } else { %s} ' % RETFN)
 op(0xC9, 'if(cpu286!=0){ rg[4]=rg[5]; POP(v) rg[5]=v; cT+=5; } else { %s} ' % RETF)
 op(0xCA, RETFN)
 op(0xCB, RETF)
-op(0xCC, 'Interrupt(3); cT+=1; ')
-op(0xCD, 'FB(v) Interrupt(v); ')
-op(0xCE, 'if((fl&OF)!=0)Interrupt(4); else cT+=4; ')
-op(0xCF, 'POP(v) POP(b) POP(a) ip=v; sr[1]=b; SetFlags(a); cT+=32; ')
+# INT n, INT 3, INTO: in protected mode the gate's DPL is checked
+op(0xCC, 'if(pe!=0)PmInt(3,-1,1); else Interrupt(3); cT+=1; ')
+op(0xCD, 'FB(v) if(pe!=0)PmInt(v,-1,1); else Interrupt(v); ')
+op(0xCE, 'if((fl&OF)!=0){ if(pe!=0)PmInt(4,-1,1); else Interrupt(4); } else cT+=4; ')
+op(0xCF, 'if(pe!=0){ PmIret(); cT+=32; continue; } POP(v) POP(b) POP(a) ip=v; SETCS(b) SetFlags(a); cT+=32; ')
 
 op(0xD0, 'FB(m) ' + RM8 + 'v=Shift((m>>3)&7,0,v,1); ' + WRM8 + mem_t(2, 15))
 op(0xD1, 'FB(m) ' + RM16 + 'v=Shift((m>>3)&7,1,v,1); ' + WRM16 + mem_t(2, 23))
@@ -738,33 +871,33 @@ op(0xD5, '''FB(b)
 op(0xD6, 'if((fl&CF)!=0)rg[0]=rg[0]|255; else rg[0]=rg[0]&65280; cT+=4; ')
 op(0xD7, 's=3; if(ovr>=0)s=ovr; LB(v,s,(rg[3]+(rg[0]&255))&65535) rg[0]=(rg[0]&65280)|v; cT+=11; ')
 for o in range(0xD8, 0xE0):
-    op(o, 'FB(m) if(m<192){ DecodeEA(m); LB(v,eaSeg,eaOff) } cT+=2; ')
+    op(o, 'if((msw&12)!=0){ faultN=7; break; } FB(m) FPUESC(%d) cT+=2; ' % o)
 
 op(0xE0, 'FB(v) rg[1]=(rg[1]-1)&65535; if((rg[1]!=0)&&((fl&ZF)==0)){ if(v>=128)v=v-256; ip=(ip+v)&65535; cT+=19; } else cT+=5; ')
 op(0xE1, 'FB(v) rg[1]=(rg[1]-1)&65535; if((rg[1]!=0)&&((fl&ZF)!=0)){ if(v>=128)v=v-256; ip=(ip+v)&65535; cT+=18; } else cT+=6; ')
 op(0xE2, 'FB(v) rg[1]=(rg[1]-1)&65535; if(rg[1]!=0){ if(v>=128)v=v-256; ip=(ip+v)&65535; cT+=17; } else cT+=5; ')
 op(0xE3, 'FB(v) if(rg[1]==0){ if(v>=128)v=v-256; ip=(ip+v)&65535; cT+=18; } else cT+=6; ')
-op(0xE4, 'FB(a) rg[0]=(rg[0]&65280)|(CpuIn(a)&255); cT+=10; ')
-op(0xE5, 'FB(a) v=CpuIn(a)&255; rg[0]=v|((CpuIn((a+1)&65535)&255)<<8); cT+=14; ')
-op(0xE6, 'FB(a) CpuOut(a,rg[0]&255); cT+=10; ')
-op(0xE7, 'FB(a) CpuOut(a,rg[0]&255); CpuOut((a+1)&65535,rg[0]>>8); cT+=14; ')
+op(0xE4, 'FB(a) IOCHK rg[0]=(rg[0]&65280)|(CpuIn(a)&255); cT+=10; ')
+op(0xE5, 'FB(a) IOCHK rg[0]=CpuInW(a); cT+=14; ')
+op(0xE6, 'FB(a) IOCHK CpuOut(a,rg[0]&255); cT+=10; ')
+op(0xE7, 'FB(a) IOCHK CpuOutW(a,rg[0]); cT+=14; ')
 op(0xE8, 'FW(a) Push(ip); ip=(ip+a)&65535; cT+=23; ')
 op(0xE9, 'FW(a) ip=(ip+a)&65535; cT+=15; ')
-op(0xEA, 'FW(a) FW(b) ip=a; sr[1]=b; cT+=15; ')
+op(0xEA, 'FW(a) FW(b) if(pe!=0){ PmJmp(b,a); cT+=15; continue; } ip=a; SETCS(b) cT+=15; ')
 op(0xEB, 'FB(v) if(v>=128)v=v-256; ip=(ip+v)&65535; cT+=15; ')
-op(0xEC, 'rg[0]=(rg[0]&65280)|(CpuIn(rg[2])&255); cT+=8; ')
-op(0xED, 'v=CpuIn(rg[2])&255; rg[0]=v|((CpuIn((rg[2]+1)&65535)&255)<<8); cT+=12; ')
-op(0xEE, 'CpuOut(rg[2],rg[0]&255); cT+=8; ')
-op(0xEF, 'CpuOut(rg[2],rg[0]&255); CpuOut((rg[2]+1)&65535,rg[0]>>8); cT+=12; ')
+op(0xEC, 'IOCHK rg[0]=(rg[0]&65280)|(CpuIn(rg[2])&255); cT+=8; ')
+op(0xED, 'IOCHK rg[0]=CpuInW(rg[2]); cT+=12; ')
+op(0xEE, 'IOCHK CpuOut(rg[2],rg[0]&255); cT+=8; ')
+op(0xEF, 'IOCHK CpuOutW(rg[2],rg[0]); cT+=12; ')
 
-op(0xF4, 'halted=1; cT+=2; ')
+op(0xF4, 'CPL0CHK halted=1; cT+=2; ')
 op(0xF5, 'fl=fl^CF; cT+=2; ')
 op(0xF6, 'FB(m) Group3(m,0); ')
 op(0xF7, 'FB(m) Group3(m,1); ')
 op(0xF8, 'fl=fl&~CF; cT+=2; ')
 op(0xF9, 'fl=fl|CF; cT+=2; ')
-op(0xFA, 'fl=fl&~IFL; cT+=2; ')
-op(0xFB, 'fl=fl|IFL; cT+=2; ')
+op(0xFA, 'IOCHK fl=fl&~IFL; cT+=2; ')
+op(0xFB, 'IOCHK fl=fl|IFL; cT+=2; ')
 op(0xFC, 'fl=fl&~DF; cT+=2; ')
 op(0xFD, 'fl=fl|DF; cT+=2; ')
 op(0xFE, 'FB(m) Group45(m,0); ')
@@ -781,6 +914,1144 @@ op(0xFF, 'FB(m) k=(m>>3)&7; if((k==3)||(k==5)){ Group45(m,1); } else { ' + RM16 
         if((m==0xF4||m==0xFC)&&(cpu286==0)){ rg[4]=(rg[4]-2)&65535; WW(2,rg[4],rg[4]) }
         else Push(v);
         cT+=24; break; } } ''')
+
+PM = r'''
+// ---------------------------------------------------------------- protected mode
+// The 286's: descriptors in the GDT and LDT (8 bytes: limit, base 24 bits,
+// access byte), privilege levels, call gates, the IDT's interrupt, trap
+// and task gates, task switches through 286 TSSs. A segment register's
+// descriptor cache is sb, slim, sacc (and rlb rlw wlb wlw, worked out from
+// them for the fast paths of LB LW WB WW). The functions check first and
+// change the state after, so a fault (faultN, faultE) leaves the
+// instruction undone: the run loop starts the exception with IP and SP as
+// they were.
+
+#define NTF 0x4000
+
+// a word at physical address a
+int PW(int a)
+{
+    return RD(a&AMASK)|(RD((a+1)&AMASK)<<8);
+}
+
+void PWW(int a, int v)
+{
+    WR(a&AMASK,v&255)
+    WR((a+1)&AMASK,(v>>8)&255)
+}
+
+// an exception n with error code e (returns 1: "it faulted")
+int Fault(int n, int e)
+{
+    faultN=n;
+    faultE=e;
+    return 1;
+}
+
+// the physical address of selector v's descriptor, or -1 when it is past
+// its table's limit (or in an LDT that is not loaded)
+int DescAddr(int v)
+{
+    int i=v&0xFFF8;
+    if((v&4)!=0)
+    {
+        if((ldtS&0xFFFC)==0)return -1;
+        if(i+7>ldtL)return -1;
+        return (ldtB+i)&AMASK;
+    }
+    if(i+7>dtr[0])return -1;
+    return (dtr[1]+(dtr[2]<<16)+i)&AMASK;
+}
+
+int DescBase(int d)
+{
+    return PW(d+2)|(RD((d+4)&AMASK)<<16);
+}
+
+// segment register s: selector v and its descriptor cache
+void SegSet(int s, int v, int base, int lim, int acc)
+{
+    sr[s]=v;
+    sb[s]=base;
+    slim[s]=lim;
+    sacc[s]=acc;
+    int r=lim;
+    int w=lim;
+    if((acc&8)!=0)
+    {
+        // code: never written, read if readable
+        w=-1;
+        if((acc&2)==0)r=-1;
+    }
+    else
+    {
+        if((acc&2)==0)w=-1;
+        if((acc&4)!=0)
+        {
+            // expand-down: the slow path checks
+            r=-1;
+            w=-1;
+        }
+    }
+    if((acc&0x90)!=0x90)
+    {
+        // a null selector
+        r=-1;
+        w=-1;
+    }
+    rlb[s]=r;
+    rlw[s]=r;
+    wlb[s]=w;
+    wlw[s]=w;
+    if(s==1)csb=base;
+}
+
+// from the descriptor at d (and its accessed bit set)
+void SegLoad(int s, int v, int d)
+{
+    int acc=RD((d+5)&AMASK);
+    if((acc&1)==0)
+    {
+        acc=acc|1;
+        WR((d+5)&AMASK,acc)
+    }
+    SegSet(s,v,DescBase(d),PW(d),acc);
+}
+
+// may n bytes at offset o of segment s be read (wr 0) or written (wr 1)?
+// 1: no, the fault is set (#SS for SS, else #GP)
+int SegChk(int s, int o, int n, int wr)
+{
+    int acc=sacc[s];
+    int e=13;
+    if(s==2)e=12;
+    if((acc&0x90)!=0x90)return Fault(e,0);
+    if((acc&8)!=0)
+    {
+        if(wr!=0)return Fault(e,0);
+        if((acc&2)==0)return Fault(e,0);
+    }
+    else if(wr!=0)
+    {
+        if((acc&2)==0)return Fault(e,0);
+    }
+    int last=o+n-1;
+    if((acc&0x0C)==4)
+    {
+        // expand-down: above the limit
+        if((o<=slim[s])||(last>65535))return Fault(e,0);
+    }
+    else if(last>slim[s])return Fault(e,0);
+    return 0;
+}
+
+// MOV POP LDS LES to ES (0), SS (2), DS (3) with selector v; 1: it faulted
+int LoadSeg(int s, int v)
+{
+    int x=v&0xFFFC;
+    if(x==0)
+    {
+        if(s==2)return Fault(13,0);
+        SegSet(s,v,0,0,0);
+        return 0;
+    }
+    int d=DescAddr(v);
+    if(d<0)return Fault(13,x);
+    int acc=RD((d+5)&AMASK);
+    int dpl=(acc>>5)&3;
+    if(s==2)
+    {
+        if(((v&3)!=cpl)||(dpl!=cpl)||((acc&0x1A)!=0x12))return Fault(13,x);
+        if((acc&128)==0)return Fault(12,x);
+    }
+    else
+    {
+        // data, or readable code; not more privileged (but conforming code)
+        if((acc&0x10)==0)return Fault(13,x);
+        if((acc&0x0A)==0x08)return Fault(13,x);
+        if((acc&0x0C)!=0x0C)
+        {
+            if((dpl<cpl)||(dpl<(v&3)))return Fault(13,x);
+        }
+        if((acc&128)==0)return Fault(11,x);
+    }
+    SegLoad(s,v,d);
+    return 0;
+}
+
+// the stack, checked before it is written: pushes and peeks
+void SPush(int v)
+{
+    rg[4]=(rg[4]-2)&65535;
+    PWW(sb[2]+rg[4],v);
+}
+
+int SPeek(int i)
+{
+    return PW(sb[2]+((rg[4]+i)&65535));
+}
+
+// room for n bytes below SP? 1: no (#SS(0) set)
+int StkRoom(int n)
+{
+    return SegChk(2,(rg[4]-n)&65535,n,1);
+}
+
+// SS and SP kept while a new stack is tried
+int ssv[5];
+
+void SsSave()
+{
+    ssv[0]=sr[2];
+    ssv[1]=sb[2];
+    ssv[2]=slim[2];
+    ssv[3]=sacc[2];
+    ssv[4]=rg[4];
+}
+
+void SsRestore()
+{
+    SegSet(2,ssv[0],ssv[1],ssv[2],ssv[3]);
+    rg[4]=ssv[4];
+}
+
+// a JMP or CALL straight to a code segment (selector v, access byte acc):
+// conforming, DPL <= CPL; else RPL <= CPL and DPL == CPL. 1: it faulted
+int CodeDirect(int v, int acc)
+{
+    int x=v&0xFFFC;
+    int dpl=(acc>>5)&3;
+    if((acc&4)!=0)
+    {
+        if(dpl>cpl)return Fault(13,x);
+    }
+    else if(((v&3)>cpl)||(dpl!=cpl))return Fault(13,x);
+    if((acc&128)==0)return Fault(11,x);
+    return 0;
+}
+
+// a gate's code segment (selector v): its descriptor, or -1 (faulted);
+// it may not be less privileged than CPL
+int GateCode(int v)
+{
+    int x=v&0xFFFC;
+    if(x==0)
+    {
+        Fault(13,0);
+        return -1;
+    }
+    int d=DescAddr(v);
+    if(d<0)
+    {
+        Fault(13,x);
+        return -1;
+    }
+    int acc=RD((d+5)&AMASK);
+    if(((acc&0x18)!=0x18)||(((acc>>5)&3)>cpl))
+    {
+        Fault(13,x);
+        return -1;
+    }
+    if((acc&128)==0)
+    {
+        Fault(11,x);
+        return -1;
+    }
+    return d;
+}
+
+// the stack segment v for level r: its descriptor, or -1 (faulted: e for
+// a wrong one, 13 from a RET, 10 (#TS) from a TSS; #SS if not present)
+int StackSeg(int v, int r, int e)
+{
+    int x=v&0xFFFC;
+    if(x==0)
+    {
+        Fault(e,0);
+        return -1;
+    }
+    int d=DescAddr(v);
+    if(d<0)
+    {
+        Fault(e,x);
+        return -1;
+    }
+    int acc=RD((d+5)&AMASK);
+    if(((v&3)!=r)||(((acc>>5)&3)!=r)||((acc&0x1A)!=0x12))
+    {
+        Fault(e,x);
+        return -1;
+    }
+    if((acc&128)==0)
+    {
+        Fault(12,x);
+        return -1;
+    }
+    return d;
+}
+
+int LoadLdt(int v, int e);
+void TaskSwitch(int v, int kind);
+
+// JMP far: a code segment, a call gate (no change of level), a task gate
+// or a TSS
+void PmJmp(int v, int off)
+{
+    int x=v&0xFFFC;
+    if(x==0)
+    {
+        Fault(13,0);
+        return;
+    }
+    int d=DescAddr(v);
+    if(d<0)
+    {
+        Fault(13,x);
+        return;
+    }
+    int acc=RD((d+5)&AMASK);
+    int dpl=(acc>>5)&3;
+    if((acc&0x18)==0x18)
+    {
+        if(CodeDirect(v,acc)!=0)return;
+        if(off>PW(d))
+        {
+            Fault(13,0);
+            return;
+        }
+        SegLoad(1,x|cpl,d);
+        ip=off;
+        cT+=20;
+        return;
+    }
+    int t=acc&31;
+    if((t!=1)&&(t!=4)&&(t!=5))
+    {
+        Fault(13,x);
+        return;
+    }
+    if((dpl<cpl)||(dpl<(v&3)))
+    {
+        Fault(13,x);
+        return;
+    }
+    if((acc&128)==0)
+    {
+        Fault(11,x);
+        return;
+    }
+    if(t==4)
+    {
+        int gv=PW(d+2);
+        int go=PW(d);
+        int gd=GateCode(gv);
+        if(gd<0)return;
+        int ga=RD((gd+5)&AMASK);
+        if((ga&4)==0)
+        {
+            if(((ga>>5)&3)!=cpl)
+            {
+                Fault(13,gv&0xFFFC);
+                return;
+            }
+        }
+        if(go>PW(gd))
+        {
+            Fault(13,0);
+            return;
+        }
+        SegLoad(1,(gv&0xFFFC)|cpl,gd);
+        ip=go;
+        cT+=40;
+        return;
+    }
+    if(t==5)v=PW(d+2);
+    TaskSwitch(v,0);
+}
+
+// CALL far: as JMP, and a call gate to a more privileged level switches
+// to that level's stack (from the TSS), copying the gate's parameters
+void PmCall(int v, int off)
+{
+    int x=v&0xFFFC;
+    if(x==0)
+    {
+        Fault(13,0);
+        return;
+    }
+    int d=DescAddr(v);
+    if(d<0)
+    {
+        Fault(13,x);
+        return;
+    }
+    int acc=RD((d+5)&AMASK);
+    int dpl=(acc>>5)&3;
+    if((acc&0x18)==0x18)
+    {
+        if(CodeDirect(v,acc)!=0)return;
+        if(off>PW(d))
+        {
+            Fault(13,0);
+            return;
+        }
+        if(StkRoom(4)!=0)return;
+        SPush(sr[1]);
+        SPush(ip);
+        SegLoad(1,x|cpl,d);
+        ip=off;
+        cT+=20;
+        return;
+    }
+    int t=acc&31;
+    if((t!=1)&&(t!=4)&&(t!=5))
+    {
+        Fault(13,x);
+        return;
+    }
+    if((dpl<cpl)||(dpl<(v&3)))
+    {
+        Fault(13,x);
+        return;
+    }
+    if((acc&128)==0)
+    {
+        Fault(11,x);
+        return;
+    }
+    if(t!=4)
+    {
+        if(t==5)v=PW(d+2);
+        TaskSwitch(v,1);
+        return;
+    }
+    int gv=PW(d+2);
+    int go=PW(d);
+    int n=RD((d+4)&AMASK)&31;
+    int gd=GateCode(gv);
+    if(gd<0)return;
+    int ga=RD((gd+5)&AMASK);
+    int gdpl=(ga>>5)&3;
+    if(go>PW(gd))
+    {
+        Fault(13,0);
+        return;
+    }
+    if(((ga&4)==0)&&(gdpl<cpl))
+    {
+        // to an inner level
+        int nsp=PW(trB+2+gdpl*4);
+        int nss=PW(trB+4+gdpl*4);
+        int d2=StackSeg(nss,gdpl,10);
+        if(d2<0)return;
+        if(SegChk(2,rg[4],2*n,0)!=0)return;
+        int prm[32];
+        for(int i=0;i<n;i++)prm[i]=SPeek(2*i);
+        int osp=rg[4];
+        int oss=sr[2];
+        SsSave();
+        SegLoad(2,nss,d2);
+        rg[4]=nsp;
+        if(StkRoom(8+2*n)!=0)
+        {
+            SsRestore();
+            faultE=nss&0xFFFC;
+            return;
+        }
+        cpl=gdpl;
+        SPush(oss);
+        SPush(osp);
+        for(int i=n-1;i>=0;i--)SPush(prm[i]);
+        cT+=100;
+    }
+    else if(StkRoom(4)!=0)return;
+    SPush(sr[1]);
+    SPush(ip);
+    SegLoad(1,(gv&0xFFFC)|cpl,gd);
+    ip=go;
+    cT+=60;
+}
+
+// the code segment a RET or IRET goes back to (selector v): its descriptor,
+// or -1 (faulted)
+int RetCode(int v)
+{
+    int x=v&0xFFFC;
+    if(x==0)
+    {
+        Fault(13,0);
+        return -1;
+    }
+    int d=DescAddr(v);
+    if(d<0)
+    {
+        Fault(13,x);
+        return -1;
+    }
+    int acc=RD((d+5)&AMASK);
+    int r=v&3;
+    int dpl=(acc>>5)&3;
+    if(((acc&0x18)!=0x18)||(r<cpl))
+    {
+        Fault(13,x);
+        return -1;
+    }
+    if((acc&4)!=0)
+    {
+        if(dpl>r)
+        {
+            Fault(13,x);
+            return -1;
+        }
+    }
+    else if(dpl!=r)
+    {
+        Fault(13,x);
+        return -1;
+    }
+    if((acc&128)==0)
+    {
+        Fault(11,x);
+        return -1;
+    }
+    return d;
+}
+
+// back at an outer level: DS and ES that it may not use become null
+void DropSegs()
+{
+    for(int s=0;s<4;s=s+3)
+    {
+        int a=sacc[s];
+        if((sr[s]&0xFFFC)!=0)
+        {
+            if(((a&0x0C)!=0x0C)&&(((a>>5)&3)<cpl))SegSet(s,0,0,0,0);
+        }
+    }
+}
+
+// RETF n
+void PmRet(int n)
+{
+    if(SegChk(2,rg[4],4,0)!=0)return;
+    int nip=SPeek(0);
+    int ncs=SPeek(2);
+    int d=RetCode(ncs);
+    if(d<0)return;
+    int r=ncs&3;
+    if(r==cpl)
+    {
+        SegLoad(1,ncs,d);
+        ip=nip;
+        rg[4]=(rg[4]+4+n)&65535;
+        return;
+    }
+    // to an outer level: its SS:SP were pushed too
+    if(SegChk(2,(rg[4]+4+n)&65535,4,0)!=0)return;
+    int nsp=SPeek(4+n);
+    int nss=SPeek(6+n);
+    int d2=StackSeg(nss,r,13);
+    if(d2<0)return;
+    cpl=r;
+    SegLoad(1,ncs,d);
+    ip=nip;
+    SegLoad(2,nss,d2);
+    rg[4]=(nsp+n)&65535;
+    DropSegs();
+    cT+=60;
+}
+
+// IRET: back from a nested task (NT), or as RETF with the flags (which the
+// old level may change as POPF)
+void PmIret()
+{
+    if((fl&NTF)!=0)
+    {
+        TaskSwitch(PW(trB),2);
+        return;
+    }
+    if(SegChk(2,rg[4],6,0)!=0)return;
+    int nip=SPeek(0);
+    int ncs=SPeek(2);
+    int nfl=SPeek(4);
+    int d=RetCode(ncs);
+    if(d<0)return;
+    int r=ncs&3;
+    int d2=-1;
+    int nsp=0;
+    int nss=0;
+    if(r>cpl)
+    {
+        if(SegChk(2,(rg[4]+6)&65535,4,0)!=0)return;
+        nsp=SPeek(6);
+        nss=SPeek(8);
+        d2=StackSeg(nss,r,13);
+        if(d2<0)return;
+    }
+    SetFlags(nfl);
+    SegLoad(1,ncs,d);
+    ip=nip;
+    if(r>cpl)
+    {
+        cpl=r;
+        SegLoad(2,nss,d2);
+        rg[4]=nsp;
+        DropSegs();
+        cT+=60;
+    }
+    else rg[4]=(rg[4]+6)&65535;
+}
+
+// interrupt or exception n through the IDT (kind 0: an exception or a
+// device's, 1: INT n, INT 3, INTO, which the gate's DPL may refuse), with
+// error code e (or -1)
+void PmInt(int n, int e, int kind)
+{
+    int ext=0;
+    if(kind==0)ext=1;
+    int gi=n*8;
+    if(gi+7>dtr[3])
+    {
+        Fault(13,gi+2+ext);
+        return;
+    }
+    int g=(idtBase+gi)&AMASK;
+    int acc=RD((g+5)&AMASK);
+    int t=acc&31;
+    if((t!=5)&&(t!=6)&&(t!=7))
+    {
+        Fault(13,gi+2+ext);
+        return;
+    }
+    if(kind==1)
+    {
+        if(((acc>>5)&3)<cpl)
+        {
+            Fault(13,gi+2);
+            return;
+        }
+    }
+    if((acc&128)==0)
+    {
+        Fault(11,gi+2+ext);
+        return;
+    }
+    halted=0;
+    if(t==5)
+    {
+        TaskSwitch(PW(g+2),1);
+        if(faultN>=0)return;
+        if(e>=0)
+        {
+            if(StkRoom(2)==0)SPush(e);
+        }
+        return;
+    }
+    int v=PW(g+2);
+    int off=PW(g);
+    int x=v&0xFFFC;
+    if(x==0)
+    {
+        Fault(13,ext);
+        return;
+    }
+    int d=DescAddr(v);
+    if(d<0)
+    {
+        Fault(13,x+ext);
+        return;
+    }
+    int ca=RD((d+5)&AMASK);
+    int dpl=(ca>>5)&3;
+    if(((ca&0x18)!=0x18)||(dpl>cpl))
+    {
+        Fault(13,x+ext);
+        return;
+    }
+    if((ca&128)==0)
+    {
+        Fault(11,x+ext);
+        return;
+    }
+    int need=6;
+    if(e>=0)need=8;
+    int of=fl;
+    if(((ca&4)==0)&&(dpl<cpl))
+    {
+        // to an inner level: its stack from the TSS
+        int nsp=PW(trB+2+dpl*4);
+        int nss=PW(trB+4+dpl*4);
+        int d2=StackSeg(nss,dpl,10);
+        if(d2<0)return;
+        int osp=rg[4];
+        int oss=sr[2];
+        SsSave();
+        SegLoad(2,nss,d2);
+        rg[4]=nsp;
+        if(StkRoom(need+4)!=0)
+        {
+            SsRestore();
+            faultE=nss&0xFFFC;
+            return;
+        }
+        cpl=dpl;
+        SPush(oss);
+        SPush(osp);
+        cT+=40;
+    }
+    else if(StkRoom(need)!=0)return;
+    SPush(of);
+    SPush(sr[1]);
+    SPush(ip);
+    if(e>=0)SPush(e);
+    SegLoad(1,x|cpl,d);
+    ip=off;
+    fl=fl&~(TFL|NTF);
+    if(t==6)fl=fl&~IFL;
+    cT+=60;
+}
+
+// the exceptions that make a double fault when one comes while another starts
+int Contrib(int k)
+{
+    return (k==0)|((k>=10)&(k<=13));
+}
+
+// exception k (the run loop's; faultE its error code): in protected mode a
+// fault while it starts is the next, or a double fault (8); a fault in
+// that shuts the CPU down (the machine resets it)
+void Exception(int k)
+{
+    if(pe==0)
+    {
+        faultE=-1;
+        Interrupt(k);
+        return;
+    }
+    int e=faultE;
+    for(int i=0;i<4;i++)
+    {
+        faultN=-1;
+        faultE=-1;
+        if(e<0)
+        {
+            if((k==8)||((k>=10)&&(k<=13)))e=0;
+        }
+        PmInt(k,e,0);
+        if(faultN<0)return;
+        if(k==8)break;
+        int k2=faultN;
+        e=faultE;
+        if((Contrib(k)&Contrib(k2))!=0)
+        {
+            k2=8;
+            e=0;
+        }
+        k=k2;
+    }
+    faultN=-1;
+    faultE=-1;
+    CpuShutdown();
+}
+
+// a device's interrupt, or the trap flag's: a fault starting it is taken
+// at once (IP is not the instruction's)
+void IntExt(int n)
+{
+    if(pe==0)
+    {
+        Interrupt(n);
+        return;
+    }
+    PmInt(n,-1,0);
+    if(faultN>=0)
+    {
+        int k=faultN;
+        faultN=-1;
+        Exception(k);
+    }
+}
+
+// LLDT (e 13) or a task switch (e 10): LDTR from selector v, 1: it faulted
+int LoadLdt(int v, int e)
+{
+    int x=v&0xFFFC;
+    if(x==0)
+    {
+        ldtS=v;
+        ldtB=0;
+        ldtL=0;
+        return 0;
+    }
+    if((v&4)!=0)return Fault(e,x);
+    int d=DescAddr(v);
+    if(d<0)return Fault(e,x);
+    int acc=RD((d+5)&AMASK);
+    if((acc&31)!=2)return Fault(e,x);
+    if((acc&128)==0)return Fault(11,x);
+    ldtS=v;
+    ldtB=DescBase(d);
+    ldtL=PW(d);
+    return 0;
+}
+
+// a fault loading the new task's segments: taken at once, in the new task
+void TsFault()
+{
+    if(faultN==13)faultN=10;
+    int k=faultN;
+    faultN=-1;
+    Exception(k);
+}
+
+// a task switch to TSS v (kind 0 JMP, 1 CALL or an interrupt: nested, 2
+// IRET: back to the task it was nested in). A 286 TSS: back link, SP and SS
+// for levels 0-2, IP, flags, AX CX DX BX SP BP SI DI, ES CS SS DS, LDT.
+void TaskSwitch(int v, int kind)
+{
+    int x=v&0xFFFC;
+    int e=13;
+    if(kind==2)e=10;
+    if((x==0)||((v&4)!=0))
+    {
+        Fault(e,x);
+        return;
+    }
+    int d=DescAddr(v);
+    if(d<0)
+    {
+        Fault(e,x);
+        return;
+    }
+    int acc=RD((d+5)&AMASK);
+    int t=acc&31;
+    if(kind==2)
+    {
+        if(t!=3)
+        {
+            Fault(10,x);
+            return;
+        }
+    }
+    else if(t!=1)
+    {
+        Fault(13,x);
+        return;
+    }
+    if((acc&128)==0)
+    {
+        Fault(11,x);
+        return;
+    }
+    int lim=PW(d);
+    if(lim<43)
+    {
+        Fault(10,x);
+        return;
+    }
+    int nb=DescBase(d);
+    // the state into the old TSS
+    int f=fl;
+    if(kind==2)f=f&~NTF;
+    PWW(trB+14,ip);
+    PWW(trB+16,f);
+    for(int i=0;i<8;i++)PWW(trB+18+i*2,rg[i]);
+    for(int i=0;i<4;i++)PWW(trB+34+i*2,sr[i]);
+    if(kind!=1)
+    {
+        int od=DescAddr(trS);
+        if(od>=0)
+        {
+            int oa=RD((od+5)&AMASK)&~2;
+            WR((od+5)&AMASK,oa)
+        }
+    }
+    if(kind==1)PWW(nb,trS);
+    if(kind!=2)
+    {
+        WR((d+5)&AMASK,acc|2)
+    }
+    trS=v;
+    trB=nb;
+    trL=lim;
+    msw=msw|8;
+    cT+=500;
+    // the new task's state
+    ip=PW(nb+14);
+    f=PW(nb+16);
+    if(kind==1)f=f|NTF;
+    fl=(f&0x7FD5)|2;
+    for(int i=0;i<8;i++)rg[i]=PW(nb+18+i*2);
+    int nes=PW(nb+34);
+    int ncs=PW(nb+36);
+    int nss=PW(nb+38);
+    int nds=PW(nb+40);
+    // until they load, the segments are null
+    SegSet(0,nes,0,0,0);
+    SegSet(1,ncs,0,0,0);
+    SegSet(2,nss,0,0,0);
+    SegSet(3,nds,0,0,0);
+    cpl=ncs&3;
+    if(LoadLdt(PW(nb+42),10)!=0)
+    {
+        TsFault();
+        return;
+    }
+    // CS: code, of its RPL (or conforming, more privileged)
+    int cd=DescAddr(ncs);
+    if(((ncs&0xFFFC)==0)||(cd<0))
+    {
+        Fault(10,ncs&0xFFFC);
+        TsFault();
+        return;
+    }
+    int ca=RD((cd+5)&AMASK);
+    int cdpl=(ca>>5)&3;
+    int bad=0;
+    if((ca&0x18)!=0x18)bad=1;
+    if((ca&4)!=0)
+    {
+        if(cdpl>cpl)bad=1;
+    }
+    else if(cdpl!=cpl)bad=1;
+    if(bad!=0)
+    {
+        Fault(10,ncs&0xFFFC);
+        TsFault();
+        return;
+    }
+    if((ca&128)==0)
+    {
+        Fault(11,ncs&0xFFFC);
+        TsFault();
+        return;
+    }
+    SegLoad(1,ncs,cd);
+    int sd=StackSeg(nss,cpl,10);
+    if(sd<0)
+    {
+        TsFault();
+        return;
+    }
+    SegLoad(2,nss,sd);
+    if(LoadSeg(3,nds)!=0)
+    {
+        TsFault();
+        return;
+    }
+    if(LoadSeg(0,nes)!=0)
+    {
+        TsFault();
+        return;
+    }
+}
+
+// LTR: TR from selector v (an available TSS in the GDT, then busy)
+void Ltr(int v)
+{
+    int x=v&0xFFFC;
+    if(x==0)
+    {
+        Fault(13,0);
+        return;
+    }
+    if((v&4)!=0)
+    {
+        Fault(13,x);
+        return;
+    }
+    int d=DescAddr(v);
+    if(d<0)
+    {
+        Fault(13,x);
+        return;
+    }
+    int acc=RD((d+5)&AMASK);
+    if((acc&31)!=1)
+    {
+        Fault(13,x);
+        return;
+    }
+    if((acc&128)==0)
+    {
+        Fault(11,x);
+        return;
+    }
+    WR((d+5)&AMASK,acc|2)
+    trS=v;
+    trB=DescBase(d);
+    trL=PW(d);
+}
+
+// 0Fh 00h: SLDT STR LLDT LTR VERR VERW
+void Op0F00(int m)
+{
+    int k=(m>>3)&7;
+    int v=0;
+    if(k<2)
+    {
+        if(k==0)v=ldtS; else v=trS;
+        if(m>=192)rg[m&7]=v;
+        else
+        {
+            DecodeEA(m);
+            WW(eaSeg,eaOff,v)
+        }
+        cT+=6;
+        return;
+    }
+    if(k>5)
+    {
+        faultN=6;
+        return;
+    }
+    if(m>=192)v=rg[m&7];
+    else
+    {
+        DecodeEA(m);
+        LW(v,eaSeg,eaOff)
+    }
+    if(k==2)
+    {
+        CPL0CHK
+        LoadLdt(v,13);
+        cT+=50;
+        return;
+    }
+    if(k==3)
+    {
+        CPL0CHK
+        Ltr(v);
+        cT+=50;
+        return;
+    }
+    // VERR, VERW: ZF if the segment could be read (written) at this level
+    fl=fl&~ZF;
+    cT+=40;
+    int x=v&0xFFFC;
+    if(x==0)return;
+    int d=DescAddr(v);
+    if(d<0)return;
+    int acc=RD((d+5)&AMASK);
+    if((acc&0x10)==0)return;
+    int dpl=(acc>>5)&3;
+    if(k==4)
+    {
+        if((acc&0x0A)==0x08)return;
+        if((acc&0x0C)!=0x0C)
+        {
+            if((dpl<cpl)||(dpl<(v&3)))return;
+        }
+    }
+    else
+    {
+        if((acc&0x0A)!=0x02)return;
+        if((dpl<cpl)||(dpl<(v&3)))return;
+    }
+    fl=fl|ZF;
+}
+
+// LAR (b 2), LSL (b 3): the access byte (into the high byte) or the
+// limit of the descriptor, and ZF, if it is visible at this level
+void LarLsl(int b, int m)
+{
+    int v=0;
+    if(m>=192)v=rg[m&7];
+    else
+    {
+        DecodeEA(m);
+        LW(v,eaSeg,eaOff)
+    }
+    fl=fl&~ZF;
+    cT+=45;
+    int x=v&0xFFFC;
+    if(x==0)return;
+    int d=DescAddr(v);
+    if(d<0)return;
+    int acc=RD((d+5)&AMASK);
+    int dpl=(acc>>5)&3;
+    if((acc&0x10)==0)
+    {
+        int t=acc&15;
+        if((t<1)||(t>5))return;
+        if((b==3)&&(t>3))return;
+        if((dpl<cpl)||(dpl<(v&3)))return;
+    }
+    else if((acc&0x1C)!=0x1C)
+    {
+        if((dpl<cpl)||(dpl<(v&3)))return;
+    }
+    if(b==2)rg[(m>>3)&7]=acc<<8;
+    else rg[(m>>3)&7]=PW(d);
+    fl=fl|ZF;
+}
+
+// ARPL r/m16,r16: the RPL of r/m raised to the register's, ZF if it was
+void Arpl(int m)
+{
+    int v=0;
+    if(m>=192)v=rg[m&7];
+    else
+    {
+        DecodeEA(m);
+        LW(v,eaSeg,eaOff)
+    }
+    int r=rg[(m>>3)&7]&3;
+    if((v&3)<r)
+    {
+        v=(v&0xFFFC)|r;
+        if(m>=192)rg[m&7]=v;
+        else
+        {
+            WW(eaSeg,eaOff,v)
+        }
+        fl=fl|ZF;
+    }
+    else fl=fl&~ZF;
+}
+
+// a descriptor cache from LOADALL's table: base (3 bytes), access, limit
+void LaCache(int s, int a, int v)
+{
+    SegSet(s,v,PW(a)|(RD(a+2)<<16),PW(a+4),RD(a+3));
+}
+
+// 0Fh 05h LOADALL: every register and descriptor cache from 800h
+void Loadall()
+{
+    msw=0xFFF0|(msw&1)|(PW(0x806)&15);
+    pe=msw&1;
+    trS=PW(0x816);
+    fl=(PW(0x818)&0x7FD5)|2;
+    if(pe==0)fl=fl&0x0FFF;
+    ip=PW(0x81A);
+    ldtS=PW(0x81C);
+    rg[7]=PW(0x826);
+    rg[6]=PW(0x828);
+    rg[5]=PW(0x82A);
+    rg[4]=PW(0x82C);
+    rg[3]=PW(0x82E);
+    rg[2]=PW(0x830);
+    rg[1]=PW(0x832);
+    rg[0]=PW(0x834);
+    LaCache(0,0x836,PW(0x824));
+    LaCache(1,0x83C,PW(0x822));
+    LaCache(2,0x842,PW(0x820));
+    LaCache(3,0x848,PW(0x81E));
+    dtr[1]=PW(0x84E);
+    dtr[2]=RD(0x850);
+    dtr[0]=PW(0x852);
+    ldtB=PW(0x854)|(RD(0x856)<<16);
+    ldtL=PW(0x858);
+    dtr[4]=PW(0x85A);
+    dtr[5]=RD(0x85C);
+    dtr[3]=PW(0x85E);
+    idtBase=dtr[4]|(dtr[5]<<16);
+    trB=PW(0x860)|(RD(0x862)<<16);
+    trL=PW(0x864);
+    cpl=(sacc[2]>>5)&3;
+}
+'''
 
 # ---------------------------------------------------------------- the rest
 
@@ -1046,10 +2317,16 @@ void Group45(int m, int w)
             return;
         case 3:
             LW(k,eaSeg,eaOff+2)
+            if(pe!=0)
+            {
+                PmCall(k,v);
+                cT+=53;
+                return;
+            }
             Push(sr[1]);
             Push(ip);
             ip=v;
-            sr[1]=k;
+            SETCS(k)
             cT+=53;
             return;
         case 4:
@@ -1057,9 +2334,15 @@ void Group45(int m, int w)
             cT+=15;
             return;
         case 5:
-            ip=v;
             LW(k,eaSeg,eaOff+2)
-            sr[1]=k;
+            if(pe!=0)
+            {
+                PmJmp(k,v);
+                cT+=32;
+                return;
+            }
+            ip=v;
+            SETCS(k)
             cT+=32;
             return;
         case 6:
@@ -1109,7 +2392,7 @@ int CpuIn(int port)
 {
     CpuSync();
     int v=PortIn(port);
-    csb=sr[1]<<4;
+    csb=SB(1);
     cpuC0=cT;
     CpuLimit();
     return v;
@@ -1119,7 +2402,28 @@ void CpuOut(int port, int v)
 {
     CpuSync();
     PortOut(port,v);
-    csb=sr[1]<<4;
+    csb=SB(1);
+    cpuC0=cT;
+    CpuLimit();
+}
+
+// a word port: the machine's PortInW, PortOutW (the bytes at port and
+// port+1, but where a device has a 16 bit port)
+int CpuInW(int port)
+{
+    CpuSync();
+    int v=PortInW(port);
+    csb=SB(1);
+    cpuC0=cT;
+    CpuLimit();
+    return v;
+}
+
+void CpuOutW(int port, int v)
+{
+    CpuSync();
+    PortOutW(port,v);
+    csb=SB(1);
     cpuC0=cT;
     CpuLimit();
 }
@@ -1245,6 +2549,7 @@ void StringOp(int o)
 '''
 
 w(POST)
+w(PM)
 
 w(r'''
 // the length of the instruction at IP after its opcode op (for the 286's
@@ -1255,7 +2560,7 @@ int InsnLen(int op)
     int m=0;
     int imm=0;
     int rm=0;
-    int a=((sr[1]<<4)+ip)&AMASK;
+    int a=(csb+ip)&AMASK;
     if(op<0x40)
     {
         if((op&7)<4)rm=1;
@@ -1422,6 +2727,7 @@ void Enter(int size, int level)
 // 6Ch-6Fh INSB INSW OUTSB OUTSW, as StringOp
 void StringIO(int o)
 {
+    IOCHK
     int s=3;
     if(ovr>=0)s=ovr;
     int w=o&1;
@@ -1443,7 +2749,7 @@ void StringIO(int o)
         else if(o==0x6D)
         {
             SFAULT(7,2)
-            a=(CpuIn(rg[2])&255)|((CpuIn((rg[2]+1)&65535)&255)<<8);
+            a=CpuInW(rg[2]);
             WW(0,rg[7],a)
             rg[7]=(rg[7]+d)&65535;
         }
@@ -1457,8 +2763,7 @@ void StringIO(int o)
         {
             SFAULT(6,1)
             LW(a,s,rg[6])
-            CpuOut(rg[2],a&255);
-            CpuOut((rg[2]+1)&65535,a>>8);
+            CpuOutW(rg[2],a);
             rg[6]=(rg[6]+d)&65535;
         }
         cT+=5;
@@ -1484,10 +2789,32 @@ void Op0F()
     if(b==6)
     {
         // CLTS
+        CPL0CHK
         msw=msw&~8;
         cT+=2;
         return;
     }
+#ifdef PMODE
+    if(b==5)
+    {
+        CPL0CHK
+        Loadall();
+        cT+=195;
+        return;
+    }
+    if((b==0)||(b==2)||(b==3))
+    {
+        // the protected mode ones: exception 6 in real mode
+        if(pe==0)
+        {
+            faultN=6;
+            return;
+        }
+        FB(m)
+        if(b==0)Op0F00(m); else LarLsl(b,m);
+        return;
+    }
+#endif
     if(b!=1)
     {
         faultN=6;
@@ -1510,6 +2837,7 @@ void Op0F()
     if(k==6)
     {
         // LMSW: PE stays once set
+        CPL0CHK
         if(m>=192)v=rg[m&7];
         else
         {
@@ -1517,6 +2845,9 @@ void Op0F()
             LW(v,eaSeg,eaOff)
         }
         msw=0xFFF0|(msw&1)|(v&15);
+#ifdef PMODE
+        pe=msw&1;
+#endif
         cT+=3;
         return;
     }
@@ -1538,6 +2869,7 @@ void Op0F()
     else
     {
         // LGDT, LIDT
+        CPL0CHK
         LW(v,eaSeg,eaOff)
         dtr[d]=v;
         LW(v,eaSeg,eaOff+2)
@@ -1576,7 +2908,7 @@ void CpuRun(int tEnd)
     ovr=-1;
     rep=0;
     tSlice=tEnd;
-    csb=sr[1]<<4;
+    csb=SB(1);
     cpuC0=cT;
     CpuLimit();
     // slow: work at the end of the instruction (2: prefixes to clear, 4:
@@ -1603,11 +2935,11 @@ void CpuRun(int tEnd)
                         rg[4]=sp0;
                         k=faultN;
                         faultN=-1;
-                        Interrupt(k);
+                        Exception(k);
                     }
                     if((slow&TFL)!=0)
                     {
-                        Interrupt(1);
+                        IntExt(1);
                     }
                     if((slow&4)!=0)
                     {
@@ -1622,7 +2954,7 @@ void CpuRun(int tEnd)
                     if((fl&IFL)!=0)
                     {
                         CpuSync();
-                        Interrupt(IrqAck());
+                        IntExt(IrqAck());
                         CpuLimit();
                     }
                 }
@@ -1666,6 +2998,5 @@ assert not missing, missing
 print('// cpu8088.h - the 8088 CPU core of the PC/XT emulator (pcxt.cpp).')
 print('// GENERATED by gen_8088.py - edit the generator, not this file.')
 text = ''.join(OUT)
-text = re.sub(r'(sr\[1\]=[^;]*;)', r'\1 csb=sr[1]<<4;', text)
-text = text.replace('sr[(m>>3)&3]=v;', 'sr[(m>>3)&3]=v; csb=sr[1]<<4;')
+assert 'sr[1]=' not in text.replace('sr[1]=0xFFFF', '').replace('sr[1]=(v)', '')
 print(text)

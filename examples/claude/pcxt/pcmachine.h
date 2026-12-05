@@ -4,6 +4,10 @@
 // floppy controller pcfdc.h, the CGA pcvideo.h, the VGA pcvga.h and
 // pcvgabios.h, the speaker pcsound.h.
 //
+// With PCAT defined, the AT's (pcat286.cpp): 24 address lines with the A20
+// gate and 3M of extended memory, a second 8259 on IRQ 2, and the AT's
+// keyboard path; its 8042, CMOS clock and BIOS extension are pcat.h.
+//
 // Time is the CPU's clock count cT within the current frame (one CGA frame,
 // 262 lines of 304 cycles at 4.77 MHz); at the end of each frame every
 // time stamp is moved back by a frame, so the numbers stay small.
@@ -14,7 +18,19 @@
 #define NEVER 1000000000
 #define RAM_TOP 655360         // 640K
 
+#ifdef PCAT
+// 4M: 640K, the adapters' 384K, 3M of extended memory at 100000h. The
+// 24 address lines are cut to 22 (the memory there is), and A20 by its
+// gate (amask)
+#define PMODE
+#define FPU
+#define AMASK amask
+#define EXT_TOP 0x400000
+int mem[4194304];
+int amask=0x2FFFFF;
+#else
 int mem[1048576];
+#endif
 
 int vgaOn=1;                // the video card: the VGA (1) or the CGA (0)
 int cgaDirty[512];          // the CGA's memory written, in 32 byte blocks
@@ -27,12 +43,22 @@ int VgaRead(int a);
 // at C0000, the BIOS ROM at FE000; everything else reads FF and ignores
 // writes. The CPU reads data in A0000-BFFFF through BusRd.
 #define RD(a) mem[a]
+#ifdef PCAT
+#define WR(a,v) { int wa_=(a); if(wa_<RAM_TOP) mem[wa_]=(v); else if(wa_<0xC0000) { if(vgaOn!=0) VgaWrite(wa_,v); else if(wa_>=0xB8000) { int wo_=wa_&0x3FFF; mem[0xB8000+wo_]=(v); mem[0xBC000+wo_]=(v); cgaDirty[wo_>>5]=1; } } else if(wa_>=0x100000) mem[wa_]=(v); }
+// a word read fast: conventional or extended memory
+#define RAMFAST(a) (((a)<0x9FFFF)|(((a)>=0x100000)&((a)<EXT_TOP-1)))
+#else
 #define WR(a,v) { int wa_=(a); if(wa_<RAM_TOP) mem[wa_]=(v); else if(wa_<0xC0000) { if(vgaOn!=0) VgaWrite(wa_,v); else if(wa_>=0xB8000) { int wo_=wa_&0x3FFF; mem[0xB8000+wo_]=(v); mem[0xBC000+wo_]=(v); cgaDirty[wo_>>5]=1; } } }
+#endif
 
 // a word, as two WR (one store each in RAM); WFAST: the word is in RAM,
 // WRFAST16 stores it
 #define WR16(a,v) { int w6_=(a); int w7_=(v); if(w6_<RAM_TOP-1){ mem[w6_]=w7_&255; mem[w6_+1]=w7_>>8; } else { WR(w6_,w7_&255) WR((w6_+1)&AMASK,w7_>>8) } }
+#ifdef PCAT
+#define WFAST(a) (((a)<RAM_TOP-1)|(((a)>=0x100000)&((a)<EXT_TOP-1)))
+#else
 #define WFAST(a) ((a)<RAM_TOP-1)
+#endif
 #define WRFAST16(a,v) { mem[a]=(v)&255; mem[(a)+1]=(v)>>8; }
 
 int BusRd(int a)
@@ -45,9 +71,19 @@ int irqLine=0;              // the 8259 has a request for the CPU
 
 int PortIn(int port);
 void PortOut(int port, int v);
+int PortInW(int port);
+void PortOutW(int port, int v);
 int IrqAck();
 
 #include "cpu8088.h"
+
+#ifndef PCAT
+// a triple fault: the XT has no protected mode
+void CpuShutdown()
+{
+    CpuReset();
+}
+#endif
 
 // a device event at time t: the running time slice ends there
 void Wake(int t)
@@ -56,65 +92,112 @@ void Wake(int t)
 }
 
 // ---------------------------------------------------------------- 8259 PIC
+// The XT has one (PIC 0, ports 20h-21h); the AT a second (PIC 1, A0h-A1h,
+// IRQ 8-15) whose output is the first's IRQ 2.
 
-int picIrr=0;
-int picIsr=0;
-int picImr=255;
-int picBase=8;
-int picIcw=0;               // the next ICW expected (0 none, 2, 3, 4)
-int picIcw4=0;              // ICW1 said an ICW4 follows
-int picAeoi=0;
-int picReadIsr=0;           // OCW3: port 20h reads the ISR (else IRR)
+int picIrr[2];
+int picIsr[2];
+int picImr[2];
+int picBase[2];
+int picIcw[2];              // the next ICW expected (0 none, 2, 3, 4)
+int picIcw4[2];             // ICW1 said an ICW4 follows
+int picSngl[2];             // ICW1 said single (no ICW3)
+int picAeoi[2];
+int picReadIsr[2];          // OCW3: the even port reads the ISR (else IRR)
+int picCas=0;               // the second has a request for the first (AT)
 
-// the request to give the CPU: the highest priority (lowest number) one
-// requested and unmasked, above every one in service; -1 none
-int PicBest()
+void PicReset()
 {
+    for(int p=0;p<2;p++)
+    {
+        picIrr[p]=0;
+        picIsr[p]=0;
+        picImr[p]=255;
+        picBase[p]=8+p*0x68;
+        picIcw[p]=0;
+        picIcw4[p]=0;
+        picSngl[p]=1;
+        picAeoi[p]=0;
+        picReadIsr[p]=0;
+    }
+    picCas=0;
+}
+
+// PIC p's request to give: the highest priority (lowest number) one
+// requested and unmasked, above every one in service; -1 none
+int PicBest(int p)
+{
+    int req=picIrr[p];
+    if(p==0)req=req|(picCas<<2);
+    req=req&~picImr[p];
     for(int i=0;i<8;i++)
     {
         int b=1<<i;
-        if((picIsr&b)!=0)return -1;
-        if(((picIrr&~picImr)&b)!=0)return i;
+        if((picIsr[p]&b)!=0)return -1;
+        if((req&b)!=0)return i;
     }
     return -1;
 }
 
 void PicUpdate()
 {
+#ifdef PCAT
+    picCas=0;
+    if(PicBest(1)>=0)picCas=1;
+#endif
     irqLine=0;
-    if(PicBest()>=0)irqLine=1;
+    if(PicBest(0)>=0)irqLine=1;
 }
 
-// an edge on IRQ line n
+// an edge on IRQ line n (8-15: the AT's second PIC)
 void PicIrq(int n)
 {
-    picIrr=picIrr|(1<<n);
+    if(n>=8)picIrr[1]=picIrr[1]|(1<<(n-8));
+    else picIrr[0]=picIrr[0]|(1<<n);
     PicUpdate();
 }
 
 int IrqAck()
 {
-    int n=PicBest();
-    if(n<0)return picBase+7;            // spurious
-    picIrr=picIrr&~(1<<n);
-    if(picAeoi==0)picIsr=picIsr|(1<<n);
+    int n=PicBest(0);
+    if(n<0)return picBase[0]+7;            // spurious
+#ifdef PCAT
+    if(n==2)
+    {
+        // the second PIC's: it gives the vector
+        if(picAeoi[0]==0)picIsr[0]=picIsr[0]|4;
+        int m=PicBest(1);
+        if(m<0)
+        {
+            PicUpdate();
+            return picBase[1]+7;
+        }
+        picIrr[1]=picIrr[1]&~(1<<m);
+        if(picAeoi[1]==0)picIsr[1]=picIsr[1]|(1<<m);
+        PicUpdate();
+        return picBase[1]+m;
+    }
+#endif
+    picIrr[0]=picIrr[0]&~(1<<n);
+    if(picAeoi[0]==0)picIsr[0]=picIsr[0]|(1<<n);
     PicUpdate();
-    return picBase+n;
+    return picBase[0]+n;
 }
 
-void PicWrite(int port, int v)
+void PicWrite(int p, int port, int v)
 {
     if((port&1)==0)
     {
         if((v&16)!=0)
         {
             // ICW1
-            picIcw4=v&1;
-            picIcw=2;
-            picImr=0;
-            picIsr=0;
-            picIrr=0;
-            picReadIsr=0;
+            picIcw4[p]=v&1;
+            picSngl[p]=(v>>1)&1;
+            picIcw[p]=2;
+            picImr[p]=0;
+            picIsr[p]=0;
+            picIrr[p]=0;
+            picReadIsr[p]=0;
         }
         else if((v&24)==0)
         {
@@ -124,44 +207,50 @@ void PicWrite(int port, int v)
             {
                 for(int i=0;i<8;i++)
                 {
-                    if((picIsr&(1<<i))!=0)
+                    if((picIsr[p]&(1<<i))!=0)
                     {
-                        picIsr=picIsr&~(1<<i);
+                        picIsr[p]=picIsr[p]&~(1<<i);
                         break;
                     }
                 }
             }
-            else if(k==3)picIsr=picIsr&~(1<<(v&7));
+            else if(k==3)picIsr[p]=picIsr[p]&~(1<<(v&7));
         }
         else
         {
             // OCW3
-            if((v&2)!=0)picReadIsr=v&1;
+            if((v&2)!=0)picReadIsr[p]=v&1;
         }
     }
     else
     {
-        if(picIcw==2)
+        if(picIcw[p]==2)
         {
-            picBase=v&0xF8;
-            picIcw=4;                    // single PIC: no ICW3
-            if(picIcw4==0)picIcw=0;
+            picBase[p]=v&0xF8;
+            picIcw[p]=4;
+            if(picSngl[p]==0)picIcw[p]=3;
+            else if(picIcw4[p]==0)picIcw[p]=0;
         }
-        else if(picIcw==4)
+        else if(picIcw[p]==3)
         {
-            picAeoi=(v>>1)&1;
-            picIcw=0;
+            picIcw[p]=4;
+            if(picIcw4[p]==0)picIcw[p]=0;
         }
-        else picImr=v;
+        else if(picIcw[p]==4)
+        {
+            picAeoi[p]=(v>>1)&1;
+            picIcw[p]=0;
+        }
+        else picImr[p]=v;
     }
     PicUpdate();
 }
 
-int PicRead(int port)
+int PicRead(int p, int port)
 {
-    if((port&1)!=0)return picImr;
-    if(picReadIsr!=0)return picIsr;
-    return picIrr;
+    if((port&1)!=0)return picImr[p];
+    if(picReadIsr[p]!=0)return picIsr[p];
+    return picIrr[p];
 }
 
 // ---------------------------------------------------------------- 8253 PIT
@@ -452,11 +541,20 @@ void KbdPush(int code)
 
 // a byte arrives (the event): if the BIOS took the last one and the clock
 // runs
+#ifdef PCAT
+int KbcEvent();
+#endif
+
 void KbdEvent()
 {
     kbdAt=NEVER;
     if(kbdFull!=0)return;
+#ifdef PCAT
+    // the 8042: its replies first; keys unless the keyboard is disabled
+    if(KbcEvent()!=0)return;
+#else
     if((ppiB&0xC0)!=0x40)return;
+#endif
     if(kbdHead==kbdTail)return;
     kbdData=kbdQ[kbdHead];
     kbdHead=(kbdHead+1)&63;
@@ -637,7 +735,7 @@ int dmaTc=0;
 int DmaByte(int c, int v, int dir)
 {
     if((dmaMask&(1<<c))!=0)return -1;
-    int a=(dmaPage[c]<<16)|dmaAddr[c];
+    int a=((dmaPage[c]<<16)|dmaAddr[c])&AMASK;
     int r=0;
     int kind=(dmaModeR[c]>>2)&3;      // 1 write memory, 2 read memory
     if(kind==1)
@@ -677,12 +775,24 @@ void VgaBiosInit();
 int nmiMask=0;
 int postCode=0;             // the last POST code on port 80h... (the XT has none)
 
+#ifdef PCAT
+int AtIn(int port);
+int AtOut(int port, int v);
+int HdIn(int port);
+void HdOut(int port, int v);
+int HdDataIn();
+void HdDataOut(int v);
+#endif
+
 int PortIn(int port)
 {
     port=port&1023;
     if(port<16)return DmaRead(port);
-    if(port>=0x20&&port<0x22)return PicRead(port);
+    if(port>=0x20&&port<0x22)return PicRead(0,port);
     if(port>=0x40&&port<0x44)return PitRead(port);
+#ifdef PCAT
+    if(port>=0x60&&port<0xF0)return AtIn(port);
+#endif
     if(port==0x60)return kbdData;
     if(port==0x61)return ppiB;
     if(port==0x62)return PpiReadC();
@@ -691,6 +801,11 @@ int PortIn(int port)
         if(port>=0x3B0&&port<0x3E0)return VgaIn(port);
     }
     else if(port>=0x3D0&&port<0x3E0)return CgaRead(port);
+#ifdef PCAT
+    // the hard disk (its alternate status at 3F6h); 3F7h: no disk change
+    if((port>=0x1F0&&port<0x1F8)||port==0x3F6)return HdIn(port);
+    if(port==0x3F7)return 0;
+#endif
     if(port>=0x3F0&&port<0x3F8)return FdcRead(port);
     return 255;
 }
@@ -705,9 +820,15 @@ void PortOut(int port, int v)
     }
     if(port>=0x20&&port<0x22)
     {
-        PicWrite(port,v);
+        PicWrite(0,port,v);
         return;
     }
+#ifdef PCAT
+    if(port>=0x60&&port<0xF2)
+    {
+        if(AtOut(port,v)!=0)return;
+    }
+#endif
     if(port>=0x40&&port<0x44)
     {
         PitWrite(port,v);
@@ -727,5 +848,31 @@ void PortOut(int port, int v)
     else if(vgaOn!=0&&port==0xEE)VgaBiosCall();
     else if(vgaOn!=0&&port==0xEF)VgaBiosInit();
     else if(vgaOn==0&&port>=0x3D0&&port<0x3E0)CgaWrite(port,v);
+#ifdef PCAT
+    else if((port>=0x1F0&&port<0x1F8)||port==0x3F6)HdOut(port,v);
+#endif
     else if(port>=0x3F0&&port<0x3F8)FdcWrite(port,v);
+}
+
+// a word port: two bytes, but the AT's hard disk data port
+int PortInW(int port)
+{
+#ifdef PCAT
+    if((port&1023)==0x1F0)return HdDataIn();
+#endif
+    int v=PortIn(port)&255;
+    return v|((PortIn((port+1)&65535)&255)<<8);
+}
+
+void PortOutW(int port, int v)
+{
+#ifdef PCAT
+    if((port&1023)==0x1F0)
+    {
+        HdDataOut(v);
+        return;
+    }
+#endif
+    PortOut(port,v&255);
+    PortOut((port+1)&65535,(v>>8)&255);
 }

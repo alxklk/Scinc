@@ -32,8 +32,15 @@ int irqLine=0;
 int IrqAck(){ return 8; }
 int PortIn(int port){ return 255; }
 void PortOut(int port, int v){ }
+int PortInW(int port){ return 65535; }
+void PortOutW(int port, int v){ }
 
 #include "cpu8088.h"
+
+// a triple fault (protected mode, not in these tests)
+void CpuShutdown()
+{
+}
 
 FILE* tf;
 int eofHit=0;
@@ -128,6 +135,7 @@ void SetRegs(int* r)
     rg[7]=r[11];
     ip=r[12];
     fl=r[13];
+    for(int i=0;i<4;i++)sb[i]=sr[i]<<4;
 }
 
 int GetReg(int k)
@@ -216,6 +224,7 @@ int main(int argc, pchar* argv)
     }
     char* names="ax bx cx dx cs ss ds es sp bp si di ip flags ";
     CpuTables();
+    CpuReset();
     cpuStep=1;
     for(int i=0;i<2097152;i++)mem[i]=0;
     int total=0;

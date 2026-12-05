@@ -14,6 +14,7 @@ int dskCyl[2];
 int dskHeads[2];
 int dskSpt[2];
 int dskDirty[2];
+int dskChanged[2];          // a disk went in or out (the AT's change line)
 char dskName[512];          // two names of 256
 
 int fdcDor=0;               // digital output register (3F2h)
@@ -47,6 +48,7 @@ int DiskGeometry(int d, int size)
     dskHeads[d]=h;
     dskSpt[d]=s;
     dskSize[d]=size;
+    dskChanged[d]=1;
     return 1;
 }
 
@@ -384,6 +386,7 @@ int FdcRead(int port)
 
 void DiskEject(int d)
 {
+    dskChanged[d]=1;
     dskSize[d]=0;
     dskDirty[d]=0;
 }
