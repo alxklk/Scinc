@@ -31,3 +31,12 @@ allows sharing them, so they aren't included; `../.gitignore` keeps them
 out of git. The VICE emulator's source tarball has them under
 `data/C64/` as `basic-901226-01.bin`, `kernal-901227-03.bin` and
 `chargen-901225-01.bin`.
+
+## The 1541 drive's ROM
+
+`1541.rom` (16 KB, the 1541's DOS: 325302-01 and 901229-05) makes the
+emulator run a real 1541 drive on the serial bus, for programs with fast
+loaders or drive code. Without it there is no drive, and only LOADs through
+the KERNAL work (they read the `.d64` directly). Like the C64's ROMs it is
+Commodore's, so it isn't included and `../.gitignore` keeps it out of git.
+The VICE source tarball has it as `data/DRIVES/dos1541-325302-01+901229-05.bin`.

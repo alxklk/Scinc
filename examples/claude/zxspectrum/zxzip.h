@@ -180,10 +180,14 @@ int IsZip(){
 int KnownName(char* s);   // zx.cpp: 1 for the file types the emulator opens
 
 char zipName[256];
+int zipSkip=0;            // entries the emulator can open to pass over first
+int zipAt=0;              // which of them UnzipBest took (0 = the first)
 
-// Replaces the zip in fbuf with its first entry the emulator can open; its
-// name goes to zipName. 0 if there is none or it cannot be read.
+// Replaces the zip in fbuf with its first entry the emulator can open (after
+// zipSkip of them); its name goes to zipName. 0 if there is none or it
+// cannot be read.
 int UnzipBest(){
+    int known=0;
     // the end of central directory record, searched for from the end
     int e=fbLen-22;
     int stop=fbLen-22-65535; if(stop<0) stop=0;
@@ -209,6 +213,9 @@ int UnzipBest(){
         zipName[n]=0;
         p=p+46+nlen+xlen+clen;
         if(KnownName(zipName)==0) continue;
+        ++known;
+        if(known<=zipSkip) continue;
+        zipAt=known-1;
         if(ZD(lho)!=0x04034b50) return 0;
         int data=lho+30+FW(lho+26)+FW(lho+28);
         if(data+csize>fbLen) return 0;

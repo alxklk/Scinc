@@ -1,9 +1,16 @@
 // c64.cpp - a Commodore 64 (PAL) emulator in Scinc.
 //
-//   Scinc c64.cpp [-s scale] [-m backend] [-r] [-n] [file or URL]
+//   Scinc c64.cpp [-s scale] [-m backend] [-r] [-n] [-l] [-d] [-D] [file or URL]
 //
 // file: .prg, .t64 or .d64 (the first program starts by itself; LOAD and
-// LOAD"$",8 read the rest), .crt cartridges, or a .zip with one of these.
+// LOAD"$",8 read the rest at once), .tap tapes (LOAD and RUN are typed; the tape
+// plays into the datasette input, so turbo loaders work, while files in
+// the KERNAL's format load at once; -l plays those too), .crt cartridges,
+// or a .zip with one of these.
+// A 1541 drive is emulated (c1541.h) when roms/1541.rom is there (not
+// included): fast loaders and drive code work. LOAD through the KERNAL
+// still reads the .d64 at once; -D sends it through the drive too, and -d
+// takes the drive off the bus. Shift+F10 changes the disk without a reset.
 // Files and links can be dropped on the window or pasted (Ctrl+V,
 // Shift+Insert). That needs the helper libraries built once
 // (../drop/build_so.sh; ../net/build_so.sh); c64-nodrop.cpp is the
@@ -24,7 +31,8 @@
 // Esc RUN/STOP, Tab C=, Ctrl CTRL, Backspace DEL, Insert INST, Home
 // CLR/HOME, Delete RESTORE, the arrows and Alt a joystick (End: port 2,
 // port 1 or cursor keys). F9 help, Shift+F9 drawing backend, F10 open a
-// file, F11 reset (Shift+F11 also removes a cartridge), F12 turbo,
+// file (Shift+F10: change the disk), F11 reset (Shift+F11 also removes a
+// cartridge), F12 turbo,
 // Shift+F12 sound on/off, PgUp/PgDn window scale.
 #include <stdio.h>
 #define G_SCREEN_WIDTH 384
@@ -260,11 +268,12 @@ void DrawHelp(){
     stext("Del RESTORE   Ctrl CTRL   Shift SHIFT",x,y,c); y+=12;
     stext("Arrows+Alt joystick    End: port 2/1/cursor",x,y,c); y+=16;
     stext("F9  this help     Shift+F9 drawing backend",x,y,c); y+=12;
-    stext("F10 open a file   F11 reset",x,y,c); y+=12;
+    stext("F10 open a file   F11 reset, rewind the tape",x,y,c); y+=12;
+    stext("Shift+F10 change the disk (the zip's next)",x,y,c); y+=12;
     stext("Shift+F11 reset and remove the cartridge",x,y,c); y+=12;
     stext("F12 turbo         Shift+F12 sound on/off",x,y,c); y+=12;
     stext("PgUp/PgDn window scale",x,y,c); y+=16;
-    stext("files: .prg .t64 .d64 .crt .zip",x,y,c); y+=12;
+    stext("files: .prg .t64 .d64 .tap .crt .zip",x,y,c); y+=12;
     stext("LOAD\"$\",8 lists the disk, LOAD\"NAME\",8 loads",x,y,c); y+=12;
     stext("SAVE\"NAME\",8 writes name.prg here",x,y,c); y+=12;
 #ifdef C64_DROP
@@ -273,6 +282,9 @@ void DrawHelp(){
 #endif
     if(openRoms!=0){ stext("ROMs: MEGA65 Open ROMs (BASIC is partial)",x,y,0xffa0a0ff); y+=12; }
     else { stext("ROMs: the original Commodore ROMs",x,y,0xffa0a0ff); y+=12; }
+    if(drvOn!=0) stext("1541 drive emulated (roms/1541.rom)",x,y,0xffa0a0ff);
+    else if(drvRom!=0) stext("1541 drive off (-d)",x,y,0xffa0a0ff);
+    else stext("no 1541: roms/1541.rom isn't there",x,y,0xffa0a0ff);
 }
 
 void DrawPrompt();
@@ -303,6 +315,9 @@ int runN=0;
 void RunFrame(int audio){
     float rt0=Time();
     BuildKeys();
+    // while a tape loads, 1 frame in 8 is drawn (more aren't shown)
+    vicSkip=0;
+    if(TapeBusy()!=0) if((frameNo&7)!=0) vicSkip=1;
     for(int l=0;l<LINES;++l){
         VicLineStart(l);
         int end=(l+1)*LINECY;
@@ -313,15 +328,18 @@ void RunFrame(int audio){
             CpuRun(stop);
             CiaRun(0,cy);
             CiaRun(1,cy);
+            if(tapMotor!=0) TapeRun(cy);
         }
         VicLineEnd(l);
     }
     AudioFrame(audio);
     TodFrame();
+    DrvFrame(FRAMECY);
     cy=cy-FRAMECY;
     irqAt=irqAt-FRAMECY;
     nmiAt=nmiAt-FRAMECY;
     brPoll=brPoll-FRAMECY;
+    tapNext=tapNext-FRAMECY;
     for(int c=0;c<2;++c){
         cLast[c]=cLast[c]-FRAMECY;
         cHoldA[c]=cHoldA[c]-FRAMECY;
@@ -353,10 +371,11 @@ int KnownName(char* s){
     if(EndsWith(s,".t64")!=0) return 1;
     if(EndsWith(s,".d64")!=0) return 1;
     if(EndsWith(s,".crt")!=0) return 1;
+    if(EndsWith(s,".tap")!=0) return 1;
     return 0;
 }
 
-// what the file in fbuf is: 1 PRG, 2 T64, 3 D64, 4 CRT, 5 zip, 0 unknown;
+// what the file in fbuf is: 1 PRG, 2 T64, 3 D64, 4 CRT, 5 zip, 6 TAP, 0 unknown;
 // by its name, else by its contents
 int FileKind(char* name){
     if(EndsWith(name,".zip")!=0) return 5;
@@ -364,9 +383,11 @@ int FileKind(char* name){
     if(EndsWith(name,".t64")!=0) return 2;
     if(EndsWith(name,".d64")!=0) return 3;
     if(EndsWith(name,".crt")!=0) return 4;
+    if(EndsWith(name,".tap")!=0) return 6;
     if(IsZip()!=0) return 5;
     if(fbLen>=64) if(FB(0)=='C') if(FB(1)=='6') if(FB(2)=='4'){
         if(FB(3)==' ') if(FB(4)=='C') if(FB(5)=='A') return 4;
+        if(FB(3)=='-') if(FB(4)=='T') if(FB(5)=='A') return 6;
         return 2;
     }
     if(fbLen==174848 || fbLen==175531 || fbLen==196608 || fbLen==197376) return 3;
@@ -374,12 +395,68 @@ int FileKind(char* name){
     return 0;
 }
 
+// a zip that was opened, kept for Shift+F10 (its next disk)
+char* zipKeep;
+int zipKeepLen=0;
+int swapMode=0;           // the next file opened is a disk change, without a reset
+
+void KeepZip(){
+    if(zipKeepLen>0) free((void*)zipKeep);
+    zipKeep=(char*)malloc(fbLen+16);
+    for(int i=0;i<fbLen;++i) zipKeep[i]=fbuf[i];
+    zipKeepLen=fbLen;
+}
+
+// the inserted .d64 changes, the machine runs on (a game or demo asking
+// for its next disk)
+void ChangeDisk(char* name){
+    Insert(3,name);
+    char m[96]; snprintf(m,96,"disk %s inserted",mediaName); Osd(m);
+}
+
+// the kept zip back in fbuf, unpacked from its entry skip on
+int UnzipKept(int skip){
+    if(fbLen>0) free((void*)fbuf);
+    fbuf=(char*)malloc(zipKeepLen+16);
+    for(int i=0;i<zipKeepLen;++i) fbuf[i]=zipKeep[i];
+    fbLen=zipKeepLen;
+    zipSkip=skip;
+    int ok=UnzipBest();
+    zipSkip=0;
+    return ok;
+}
+
+// Shift+F10: the kept zip's next disk; 0 if it has no other
+int NextDisk(){
+    if(zipKeepLen==0) return 0;
+    int cur=zipAt;
+    int k=cur+1;
+    for(int n=0;n<64;++n){
+        int ok=UnzipKept(k);
+        if(ok==0){
+            if(k==0) return 0;
+            k=0;                  // past the last entry: from the first
+            continue;
+        }
+        if(zipAt==cur) return 0;  // round again: no other disk
+        if(FileKind(zipName)==3){ ChangeDisk(zipName); return 1; }
+        k=zipAt+1;
+    }
+    return 0;
+}
+
 int OpenBuffer(char* name){
     int kind=FileKind(name);
     if(kind==5){
+        KeepZip();
+        zipSkip=0;
         if(UnzipBest()==0){ Osd("no program, disk or cartridge in the zip"); return 0; }
         name=zipName;
         kind=FileKind(name);
+    } else if(swapMode==0) zipKeepLen=0;
+    if(swapMode!=0){
+        swapMode=0;
+        if(kind==3){ ChangeDisk(name); return 1; }
     }
     if(kind==4){
         if(LoadCrt()==0){ Osd("bad cartridge file"); return 0; }
@@ -391,8 +468,9 @@ int OpenBuffer(char* name){
         Osd(m);
         return 1;
     }
-    if(kind>=1) if(kind<=3){
+    if(kind==6 || (kind>=1 && kind<=3)){
         Insert(kind,name);
+        if(kind==6) if(TapeOk()==0){ media=0; tapIn=0; Osd("not a C64 tape file"); return 0; }
         Eject();
         // power on afresh: with RAM kept, the last session's READY. on the
         // screen would start the program while the KERNAL still boots
@@ -402,6 +480,7 @@ int OpenBuffer(char* name){
         char m[96];
         if(noAutoStart!=0) snprintf(m,96,"%s inserted",mediaName);
         else if(kind==3) snprintf(m,96,"disk %s inserted, starting",mediaName);
+        else if(kind==6) snprintf(m,96,"tape %s inserted, loading",mediaName);
         else snprintf(m,96,"%s inserted, starting",mediaName);
         Osd(m);
         return 1;
@@ -538,7 +617,7 @@ char promptBuf[200];
 int promptLen=0;
 
 void PromptKey(int c){
-    if(c==1000){ prompt=0; return; }
+    if(c==1000){ prompt=0; swapMode=0; return; }
     if(c==4008){ if(promptLen>0){ promptLen--; promptBuf[promptLen]=0; } return; }
     if(c==4013){
         prompt=0;
@@ -560,9 +639,11 @@ void PromptChar(int c){
 void DrawPrompt(){
     g.Rect(0,110,SW,44,0xf0101040);
 #ifdef C64_DROP
-    stext("open a file or URL (.prg .t64 .d64 .crt .zip):",6,114,0xffffff60);
+    if(swapMode!=0) stext("change the disk (.d64, or a .zip with one), no reset:",6,114,0xffffff60);
+    else stext("open a file or URL (.prg .t64 .d64 .tap .crt .zip):",6,114,0xffffff60);
 #else
-    stext("open a file (.prg .t64 .d64 .crt .zip):",6,114,0xffffff60);
+    if(swapMode!=0) stext("change the disk (.d64, or a .zip with one), no reset:",6,114,0xffffff60);
+    else stext("open a file (.prg .t64 .d64 .tap .crt .zip):",6,114,0xffffff60);
 #endif
     int from=promptLen-60; if(from<0) from=0;
     char disp[64];
@@ -672,7 +753,13 @@ void FKey(int f){
     if(f==9){
         if(shiftDown!=0) NextMode(); else showHelp=1-showHelp;
     }
-    if(f==10){ prompt=1; promptLen=0; promptBuf[0]=0; heldN=0; }
+    if(f==10){
+        // Shift+F10: change the disk, the program runs on: the zip's next
+        // disk, else the file opened next
+        if(shiftDown!=0){ if(NextDisk()!=0) return; swapMode=1; }
+        else swapMode=0;
+        prompt=1; promptLen=0; promptBuf[0]=0; heldN=0;
+    }
     if(f==11){
         if(shiftDown!=0){ Eject(); FullReset(); Osd("reset, cartridge removed"); }
         else { FullReset(); Osd("reset"); }
@@ -712,7 +799,12 @@ void HandleEvents(){
                 continue;
             }
 #ifdef __JS__
-            if(c==2010){ DropPick(); continue; }
+            if(c==2010){
+                if(shiftDown!=0){ if(NextDisk()!=0) continue; swapMode=1; }
+                else swapMode=0;
+                DropPick();
+                continue;
+            }
 #endif
 #endif
             if(c==4004){ ScaleBy(1); continue; }      // PgUp, PgDn: window scale
@@ -753,8 +845,12 @@ int main(int argc, pchar* argv){
     int typeArg=0;
     int bench=0;
     int forceOpen=0;
+    int noDrive=0;
     int verbose=0;
     int typeFrame=150;
+    int diskAt[8];
+    int diskN=0;
+    int diskI=0;
     char* shotName="c64shot.png";
     for(int i=1;i<argc;++i){
         char* a=argv[i];
@@ -762,13 +858,19 @@ int main(int argc, pchar* argv){
             if(a[1]=='f') turbo=1;
             if(a[1]=='q') soundOn=0;
             if(a[1]=='n') noAutoStart=1;
+            if(a[1]=='l') tapSlow=1;
             if(a[1]=='b') bench=1;
             if(a[1]=='r') forceOpen=1;
+            if(a[1]=='d') noDrive=1;
+            if(a[1]=='D') drvLoads=1;
             if(a[1]=='v') verbose=1;
             if(a[1]=='o') if(i+1<argc){ ++i; shotName=argv[i]; }
             if(a[1]=='w') if(i+1<argc){ ++i; wavOut=fopen(argv[i],"wb"); wavOn=1; }
             if(a[1]=='S') if(i+1<argc){ ++i; char* v=argv[i]; int k=0; int n=0; while(v[k]!=0){ n=n*10+v[k]-'0'; ++k; } shotAt=n; }
             if(a[1]=='t') if(i+1<argc){ ++i; typeArg=i; }
+            // -x N,M,...: the next disk at frames N, M... (Shift+F10, for tests)
+            if(a[1]=='x') if(i+1<argc){ ++i; char* v=argv[i]; int k=0; int n=0;
+                while(1){ if(v[k]>='0' && v[k]<='9') n=n*10+v[k]-'0'; else { if(diskN<8){ diskAt[diskN]=n; ++diskN; } n=0; if(v[k]==0) break; } ++k; } }
             if(a[1]=='T') if(i+1<argc){ ++i; char* v=argv[i]; int k=0; int n=0; while(v[k]!=0){ n=n*10+v[k]-'0'; ++k; } typeFrame=n; }
             if(a[1]=='s') if(i+1<argc){ ++i; char* v=argv[i]; scale=v[0]-'0'; if(scale<1) scale=1; if(scale>8) scale=8; }
             if(a[1]=='m') if(i+1<argc){ ++i; char* v=argv[i]; mode=v[0]-'0'; if(mode<0) mode=0; if(mode>3) mode=3; }
@@ -782,6 +884,9 @@ int main(int argc, pchar* argv){
         g.SetActiveRT(wsys.GetWindowRT(mainWin));
     }
     InitMachine();
+    DrvInit();
+    DrvLoadRom("roms/1541.rom");
+    if(drvRom!=0) if(noDrive==0) drvOn=1;
     int ok=0;
     if(forceOpen==0) ok=LoadRoms();
     if(forceOpen!=0 || ok==0){
@@ -818,8 +923,11 @@ int main(int argc, pchar* argv){
     if(typeArg>0) typeAt=typeFrame;
     float benchT=Time();
     int benchF=0;
+    int tapeWas=0;
+    int tapeStop=0;
     int pictures=0;
     while(quit==0){
+        if(diskI<diskN) if(frameNo>=diskAt[diskI]){ ++diskI; if(NextDisk()==0) Osd("no other disk"); }
         Poll();
         HandleEvents();
         CheckResize();
@@ -829,6 +937,21 @@ int main(int argc, pchar* argv){
         snd.Poll();
         int fast=turbo;
         if(autoStart>0) fast=1;
+        if(TapeBusy()!=0){
+            // a tape plays as fast as the emulator runs, and so do the
+            // first 50 frames after the motor stops (loaders often stop it
+            // for a moment between parts)
+            fast=1;
+            if(frameNo%25==0){ snprintf(osdMsg,128,"tape %d%%",TapePercent()); osdFrames=40; }
+            tapeWas=1;
+            tapeStop=frameNo;
+        } else if(tapeWas!=0){
+            if(frameNo-tapeStop<50) fast=1;
+            else {
+                tapeWas=0;
+                char m[64]; snprintf(m,64,"tape stopped at %d%%",TapePercent()); Osd(m);
+            }
+        }
         if(fast!=0){
             // as many frames as fit in 20 ms, no sound
             float t0=Time();
@@ -839,6 +962,7 @@ int main(int argc, pchar* argv){
                 if(Time()-t0>0.015) break;
                 if(shotAt>0) if(frameNo>=shotAt) break;
                 if(typeAt>0) if(frameNo>=typeAt) break;
+                if(diskI<diskN) if(frameNo>=diskAt[diskI]) break;
             }
             next=Time();
         } else {
@@ -878,11 +1002,23 @@ int main(int argc, pchar* argv){
                 printf("PC %04X A %02X X %02X Y %02X S %02X P %02X jam %d port %02X/%02X irq %d nmi %d\n",rPC,rA,rX,rY,rS,PackP(),jam,portDir,portData,irqLine,nmiLevel);
                 printf("VIC d011 %02X d016 %02X d018 %02X d019 %02X d01a %02X d015 %02X bank %d\n",vic[0x11],vic[0x16],vic[0x18],irqFlags,irqMask,vic[0x15],vicBank);
                 printf("CIA1 cra %02X crb %02X mask %02X icr %02X ta %d pra %02X ddra %02X prb %02X ddrb %02X  CIA2 cra %02X mask %02X  key60 %d\n",cCRA[0],cCRB[0],cMask[0],cIcr[0],cTA[0],cPra[0],cDdra[0],cPrb[0],cDdrb[0],cCRA[1],cMask[1],keyDown[60]);
+                printf("1541 on %d PC %04X sleep %d half %d motor %d led %d write %d pos %d irq %d ifr %02X/%02X ier %02X/%02X atn %d clk %d/%d data %d/%d atna %d\n",drvOn,drPC,dSleep,dHalf,dMotor,dLed,dWrite,dPos,dirqLine,vIfr[0],vIfr[1],vIer[0],vIer[1],c64Atn,c64Clk,drvClk,c64Data,drvData,drvAtna);
                 printf("raster cmp %d (d012 %02X) line %d  irq vec %02X%02X  fffe %02X%02X  rmap15 %d\n",rasterCmp,vic[0x12],RasterNow(),mem[0x315],mem[0x314],mem[0xffff],mem[0xfffe],rmap[15]);
                 printf("raster irqs raised %d, d020/d021 writes %d, evN %d\n",dbgIrq,dbgBrd,evN);
                 printf("colours d020-d026:"); for(int i=0x20;i<0x27;++i) printf(" %X",vic[i]&15); printf("  bgLine %d brdLine %d\n",bgLine,brdLine);
                 printf("screen 0400:"); for(int i=0;i<40;++i) printf(" %02X",mem[0x400+400+i]); printf("\n");
                 printf("colram:"); for(int i=0;i<40;++i) printf(" %X",colram[400+i]); printf("\n");
+                // the drive's RAM as c64drv.bin
+                if(drvOn!=0){
+                    FILE* vf=fopen("c64drv.bin","wb");
+                    if(vf!=0){ char* vb=(char*)malloc(2048); for(int i=0;i<2048;++i) vb[i]=dmem[i]; fwrite((void*)vb,1,2048,vf); fclose(vf); }
+                }
+                // and the inserted disk, with what the drive wrote, as c64disk.d64
+                if(media==3){
+                    DiskFlush();
+                    FILE* df=fopen("c64disk.d64","wb");
+                    if(df!=0){ fwrite((void*)img,1,imgLen,df); fclose(df); }
+                }
                 FILE* mf=fopen("c64mem.bin","wb");
                 if(mf!=0){ char* mb=(char*)malloc(65536); for(int i=0;i<65536;++i) mb[i]=mem[i]; fwrite((void*)mb,1,65536,mf); fclose(mf); }
                 printf("code:"); for(int i=0;i<16;++i) printf(" %02X",mem[(rPC+i)&65535]); printf("\n");

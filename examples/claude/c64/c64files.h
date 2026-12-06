@@ -4,8 +4,12 @@
 // "inserted": the KERNAL's LOAD ($FFD5) is trapped and reads them, so
 // LOAD"NAME",8 and LOAD"$",8 (the directory) work, and so does any program
 // that loads its next part through the KERNAL. SAVE ($FFD8) writes NAME.prg
-// in the current folder, and LOAD finds those files too. The 1541 itself is
-// not emulated: fast loaders that program the drive don't work.
+// in the current folder, and LOAD finds those files too. Programs that talk
+// to the drive themselves (fast loaders, drive code) reach the emulated
+// 1541 (c1541.h), which reads the same .d64 as GCR tracks.
+// .tap tapes are played into the datasette's input (c64mach.h) as the real
+// one does, so turbo loaders work; LOAD from tape reads files saved in the
+// KERNAL's own format at once, and plays the tape when it can't.
 // .crt cartridges: normal 8K/16K/Ultimax, Ocean, C64GS/System 3, Magic Desk.
 
 char* fbuf;
@@ -28,13 +32,92 @@ int FB(int i){ if(i<0) return 0; if(i>=fbLen) return 0; int v=fbuf[i]; return v&
 int FW(int i){ return FB(i)|(FB(i+1)<<8); }
 
 // ---- the inserted medium ------------------------------------------------------------
-int media=0;              // 0 none, 1 PRG, 2 T64, 3 D64
+int media=0;              // 0 none, 1 PRG, 2 T64, 3 D64, 6 TAP
 char* img;
 int imgLen=0;
 char mediaName[64];
 
 int IB(int i){ if(i<0) return 0; if(i>=imgLen) return 0; int v=img[i]; return v&255; }
 int IW(int i){ return IB(i)|(IB(i+1)<<8); }
+
+// ---- TAP ---------------------------------------------------------------------------
+// "C64-TAPE-RAW", a version byte, 3 reserved, the data's length, then a
+// byte a pulse: its length in units of 8 cycles. 0 is a long pulse: in
+// version 0 longer than 255 units, in version 1 the next 3 bytes give it in
+// cycles.
+int tapVer=0;
+int tapEnd=0;             // the end of the pulses in img
+int tapDone=0;            // the last pulse has played
+int tpAt=0;               // TapRead's position
+
+// the pulse at tpAt in cycles, tpAt moved past it; 0 at the end
+int TapRead(){
+    if(tpAt>=tapEnd) return 0;
+    int v=IB(tpAt); ++tpAt;
+    if(v!=0) return v*8;
+    if(tapVer==0) return 256*8;
+    int c=IB(tpAt)|(IB(tpAt+1)<<8)|(IB(tpAt+2)<<16);
+    tpAt=tpAt+3;
+    if(c<8) c=8;
+    return c;
+}
+
+// the tape at pulse offset p: the next edge is that pulse's length away
+void TapeSeek(int p){
+    tpAt=p;
+    tapLeft=TapRead();
+    tapPos=tpAt;
+    tapDone=0;
+    if(tapLeft==0) tapDone=1;
+    if(tapMotor!=0) tapNext=cy+tapLeft;
+}
+
+void TapeRewind(){
+    tapMotor=0;
+    if(tapIn==0) return;
+    TapeSeek(20);
+}
+
+int TapeOk(){
+    if(imgLen<20) return 0;
+    char* sig="C64-TAPE-RAW";
+    for(int i=0;i<12;++i) if(IB(i)!=sig[i]) return 0;
+    return 1;
+}
+
+void TapeInsert(){
+    tapVer=IB(12);
+    tapEnd=20+(IB(16)|(IB(17)<<8)|(IB(18)<<16)|(IB(19)<<24));
+    if(tapEnd>imgLen || tapEnd<20) tapEnd=imgLen;
+    tapIn=1;
+    TapeRewind();
+}
+
+// play the tape up to cycle t: each pulse ends with an edge on FLAG
+void TapeRun(int t){
+    if(tapMotor==0) return;
+    while(tapNext<=t){
+        if(tapDone!=0){ tapNext=t+1000000; return; }
+        CiaFlag(0,16,tapNext);
+        tpAt=tapPos;
+        int c=TapRead();
+        tapPos=tpAt;
+        if(c==0){ tapDone=1; tapNext=t+1000000; return; }
+        tapNext=tapNext+c;
+    }
+}
+
+// the tape is moving (the emulator runs in turbo meanwhile)
+int TapeBusy(){
+    if(tapMotor==0) return 0;
+    if(tapDone!=0) return 0;
+    return 1;
+}
+
+int TapePercent(){
+    if(tapEnd<=20) return 0;
+    return (tapPos-20)*100/(tapEnd-20);
+}
 
 void Insert(int kind, char* name){
     if(imgLen>0) free((void*)img);
@@ -48,6 +131,9 @@ void Insert(int kind, char* name){
     n=0;
     while(name[s+n]!=0){ if(n>=63) break; mediaName[n]=name[s+n]; n++; }
     mediaName[n]=0;
+    tapIn=0;
+    if(kind==6) TapeInsert();
+    if(drvOn!=0){ if(kind==3) DiskInsert(D64Tracks()); else DiskInsert(0); }
 }
 
 // a file's bytes, load address first, go to lb/lbLen
@@ -67,6 +153,13 @@ int SecOffset(int t, int s){
     for(int i=1;i<t;i++) o=o+SecPerTrack(i);
     return (o+s)*256;
 }
+
+// the .d64 for the drive (c1541.h)
+int D64Byte(int i){ if(media!=3) return 0; return IB(i); }
+void D64Set(int i, int v){ if(media!=3) return; if(i<0) return; if(i>=imgLen) return; img[i]=v; }
+int D64Tracks(){ if(media!=3) return 0; if(imgLen>=196608) return 40; return 35; }
+int D64SecOffset(int t, int s){ return SecOffset(t,s); }
+int D64Secs(int t){ return SecPerTrack(t); }
 
 int D64Ok(){
     if(imgLen<174848) return 0;
@@ -303,13 +396,196 @@ void TrapReturn(){
 
 int lastLoadEnd=0;
 
+// The KERNAL's own format, read at once for LOAD. A bit is a pair of
+// pulses, short-medium 0 and medium-short 1; a byte starts with long-medium,
+// then 8 bits (low first) and a check bit; long-short ends a block. A block
+// is 9 countdown bytes ($89..$81, or $09..$01 in its repeat), the data
+// and an XOR checksum. A file is a header block (type 1 or 3, start, end,
+// the name, 192 bytes in all) and a data block, each written twice.
+int PulseKind(int c){
+    int v=c/8;
+    if(v<0x24) return 0;
+    if(v<0x36) return 1;      // short
+    if(v<0x4a) return 2;      // medium
+    if(v<0x64) return 3;      // long
+    return 0;
+}
+
+int blk[65600];
+int blkLen=0;             // bytes after the countdown, the checksum last
+int blkRepeat=0;
+int blkEnd=0;             // the offset after the block
+int bb[65600];
+int bbN=0;
+
+// a block that ended: 1 if it has a countdown, with blk/blkLen set
+int BlockDone(){
+    if(bbN<10) return 0;
+    int first=1;
+    int rep=1;
+    for(int i=0;i<9;++i){
+        if(bb[i]!=0x89-i) first=0;
+        if(bb[i]!=0x09-i) rep=0;
+    }
+    if(first==0) if(rep==0) return 0;
+    blkRepeat=rep;
+    blkLen=bbN-9;
+    for(int i=0;i<blkLen;++i) blk[i]=bb[9+i];
+    return 1;
+}
+
+// the next block from pulse offset p; 0 at the tape's end
+int TapNextBlock(int p){
+    tpAt=p;
+    int prev=0;
+    int state=0;
+    int a=0;
+    int bits=0;
+    int nb=0;
+    bbN=0;
+    while(1){
+        int c=TapRead();
+        if(c==0){ blkEnd=tpAt; return BlockDone(); }
+        int k=PulseKind(c);
+        int end=0;
+        if(state==0){
+            if(prev==3) if(k==2){ state=1; bits=0; nb=0; }
+        } else if(state==1){ a=k; state=2; }
+        else if(state==2){
+            int bit=-1;
+            if(a==1) if(k==2) bit=0;
+            if(a==2) if(k==1) bit=1;
+            if(bit<0) end=1;
+            else {
+                if(nb<8) bits=bits|(bit<<nb);
+                ++nb;
+                if(nb==9){
+                    if(bbN<65600){ bb[bbN]=bits; ++bbN; }
+                    state=3;
+                } else state=1;
+            }
+        } else if(state==3){
+            if(k==3) state=4; else end=1;
+        } else {
+            if(k==2){ state=1; bits=0; nb=0; }
+            else end=1;
+        }
+        if(end!=0){
+            blkEnd=tpAt;
+            if(BlockDone()!=0) return 1;
+            bbN=0; state=0;
+        }
+        prev=k;
+    }
+    return 0;
+}
+
+int BlockSumOk(){
+    if(blkLen<1) return 0;
+    int x=0;
+    for(int i=0;i<blkLen-1;++i) x=x^blk[i];
+    if(x==blk[blkLen-1]) return 1;
+    return 0;
+}
+
+// the next block with data from p (a first copy, or its repeat when the
+// first is damaged), in blk; 0 if none
+int TapNextGood(int p){
+    int bad=0;
+    while(TapNextBlock(p)!=0){
+        p=blkEnd;
+        if(BlockSumOk()!=0){
+            if(blkRepeat==0) return 1;
+            if(bad!=0) return 1;
+        } else if(blkRepeat==0) bad=1;
+    }
+    return 0;
+}
+
+int tapName[16];
+int tapSlow=0;            // -l: LOAD plays the tape (no instant loading)
+
+// LOAD from tape: the next file of the name asked for, if it is in the
+// KERNAL's format; 0 lets the KERNAL play the tape itself
+int TapLoad(){
+    int p=tapPos;
+    int tries=0;
+    while(tries<64){
+        ++tries;
+        if(TapNextGood(p)==0) return 0;
+        p=blkEnd;
+        int type=blk[0];
+        if(type==5) return 0;                  // the end of the tape's files
+        if(type!=1) if(type!=3) continue;
+        if(blkLen<22) continue;
+        int match=1;
+        for(int i=0;i<pnameLen;++i){
+            int c=pname[i];
+            if(c=='*') break;
+            if(i>=16){ match=0; break; }
+            if(c!='?') if(c!=blk[5+i]) match=0;
+        }
+        if(match==0) continue;
+        int start=blk[1]|(blk[2]<<8);
+        int end=blk[3]|(blk[4]<<8);
+        for(int i=0;i<16;++i) tapName[i]=blk[5+i];
+        // the header goes to the tape buffer, as the KERNAL leaves it
+        // (loaders often keep code in it)
+        int buf=mem[0xb2]|(mem[0xb3]<<8);
+        int hn=blkLen-1;
+        if(hn>192) hn=192;
+        for(int i=0;i<hn;++i) mem[(buf+i)&65535]=blk[i];
+        if(TapNextGood(p)==0) return 0;
+        int n=blkLen-1;
+        if(blk[0]<=5) if(n==hn) return 0;      // another header: no data block
+        if(n!=end-start) return 0;
+        int q=blkEnd;
+        // past the data block's repeat, if it follows
+        if(TapNextBlock(q)!=0) if(blkRepeat!=0) q=blkEnd;
+        int addr=start;
+        if(type==1) if(mem[0xb9]==0) addr=rX|(rY<<8);
+        if(rA==0){
+            // the data block is in blk again
+            TapNextGood(p);
+            for(int i=0;i<n;++i) mem[(addr+i)&65535]=blk[i];
+        }
+        int e=(addr+n)&65535;
+        TapeSeek(q);
+        rX=e&255; rY=e>>8;
+        mem[0xae]=e&255; mem[0xaf]=e>>8;
+        mem[0x90]=0;
+        fC=0;
+        lastLoadEnd=e;
+        char m[64];
+        int k=0;
+        for(int i=0;i<16;++i){
+            int c=tapName[i];
+            if(c<32 || c>=127) c=' ';
+            m[k]=c; ++k;
+        }
+        while(k>0) if(m[k-1]==' ') --k; else break;
+        m[k]=0;
+        char msg[96]; snprintf(msg,96,"tape: loaded %s",m); Osd(msg);
+        TrapReturn();
+        return 1;
+    }
+    return 0;
+}
+
+int drvLoads=0;            // -D: LOAD and SAVE on device 8 go through the drive
+
 int TrapLoad(){
     int dev=mem[0xba];
     if(dev!=1) if(dev!=8) return 0;
+    if(dev==8) if(drvOn!=0){
+        if(drvLoads!=0) return 0;
+        DiskFlush();               // what the drive wrote, into the .d64
+    }
     pnameLen=mem[0xb7];
     if(pnameLen>16) pnameLen=16;
     int np=mem[0xbb]|(mem[0xbc]<<8);
     for(int i=0;i<pnameLen;i++) pname[i]=mem[(np+i)&65535];
+    if(dev==1) if(media==6){ if(tapSlow!=0) return 0; return TapLoad(); }
     int found=0;
     if(pnameLen==1) if(pname[0]==0x24) found=MakeDirectory();
     if(found==0) if(media!=0){
@@ -343,6 +619,7 @@ int TrapLoad(){
 int TrapSave(){
     int dev=mem[0xba];
     if(dev!=1) if(dev!=8) return 0;
+    if(dev==8) if(drvOn!=0) if(drvLoads!=0) return 0;
     pnameLen=mem[0xb7];
     if(pnameLen>16) pnameLen=16;
     int np=mem[0xbb]|(mem[0xbc]<<8);
@@ -411,6 +688,7 @@ void AutoStep(){
     if(autoStart<20) return;
     if(ScreenHasReady()==0) if(autoStart<400) return;
     autoStart=0;
+    if(media==6){ KeyBuffer("LOAD\rRUN\r"); return; }   // as Shift+RUN/STOP
     if(AutoProgram()==0){ Osd("no program to start"); return; }
     if(lbLen<3) return;
     int addr=lb[0]|(lb[1]<<8);

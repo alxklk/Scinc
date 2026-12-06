@@ -315,6 +315,8 @@ int dirtyHi=0;
 int lcKey[SH];
 int lcB[10880];           // SH*40
 int lcC[10880];
+int vicSkip=0;            // 1: this frame isn't shown (a tape loads): lines
+                          // without sprites aren't drawn
 int lbKey[SH];            // the side borders: colour and width, -1 = draw
 
 void InitLineCache(){
@@ -563,6 +565,12 @@ void VicLineEnd(int l){
     }
     int vis=0;
     if(l>=FIRSTLINE) if(l<FIRSTLINE+SH) vis=1;
+    if(vicSkip!=0) if(vis!=0) if(sDmaMask==0){
+        // not drawn: the next frame drawn redraws the line in full
+        int y=l-FIRSTLINE;
+        lcValid[y]=0; lbKey[y]=-1;
+        vis=0;
+    }
     if(vis!=0){
         int y=l-FIRSTLINE;
         int o=y*SW;

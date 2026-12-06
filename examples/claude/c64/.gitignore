@@ -2,5 +2,6 @@
 roms/basic.rom
 roms/kernal.rom
 roms/chargen.rom
+roms/1541.rom
 # programs SAVEd by the emulator
 *.prg

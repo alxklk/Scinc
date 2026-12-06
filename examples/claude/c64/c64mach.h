@@ -75,6 +75,7 @@ int TrapSave();
 void CiaRun(int c, int t);
 #define CPU_SYNC { CiaRun(0,cy); CiaRun(1,cy); }
 #include "cpu6502.h"
+#include "c1541.h"
 
 // The banking: from the port's lines LORAM, HIRAM, CHAREN and the
 // cartridge's EXROM and GAME, as the PLA decodes them.
@@ -123,12 +124,39 @@ void MapMemory(){
     }
 }
 
+// ---- the datasette (c64files.h plays a .tap) -------------------------------------
+// The tape's signal goes to CIA 1's FLAG input: each pulse of a .tap ends
+// with a falling edge there. PLAY counts as held while a tape is inserted
+// (the port's sense line, bit 4, reads 0); the tape moves while the port's
+// motor line (bit 5, an output) is low.
+int tapIn=0;              // a tape is inserted
+int tapMotor=0;           // the motor runs
+int tapNext=0;            // the cycle of the next falling edge (while it runs)
+int tapLeft=0;            // with the motor stopped: cycles to that edge
+int tapPos=0;             // the next pulse's offset in the .tap
+void TapeRun(int t);
+void TapeRewind();
+int TapeMotorLine(){
+    if((portDir&0x20)==0) return 0;
+    if((portData&0x20)!=0) return 0;
+    return 1;
+}
+void TapeMotor(){
+    int m=0;
+    if(tapIn!=0) m=TapeMotorLine();
+    if(m==tapMotor) return;
+    if(m==0){ TapeRun(cy); tapLeft=tapNext-cy; if(tapLeft<0) tapLeft=0; }
+    else tapNext=cy+tapLeft;
+    tapMotor=m;
+}
+
 int PortRead(int a){
     if(a==0) return portDir;
     // pins set as inputs: bits 0-2 pulled up, bit 4 cassette sense (1 = no
     // key pressed), bit 5 pulled low; bits 3, 6 and 7 keep the level they
     // last drove as outputs (as the Lorenz CPUPORT test expects)
-    int in=0x17|(portLast&0xc8);
+    int in=0x07|(portLast&0xc8);
+    if(tapIn==0) in=in|0x10;
     return ((portData&portDir)|((~portDir)&in))&255;
 }
 
@@ -314,7 +342,68 @@ int CiaNext(){
             int u=fa+cTA[c]+1+cTB[c]*(cLA[c]+1); if(u<best) best=u;
         }
     }
+    // the tape's next edge, when its interrupt is enabled (a program that
+    // polls the flag reads it through CiaRead, which plays the tape first)
+    if(tapMotor!=0) if((cMask[0]&16)!=0) if(tapNext<best) best=tapNext;
     return best;
+}
+
+// the next underflow of any running timer of a chip, listened to or not
+int CiaUnder(int c){
+    int best=cy+100000;
+    int fa=cLast[c]; if(cHoldA[c]>fa) fa=cHoldA[c];
+    int fb=cLast[c]; if(cHoldB[c]>fb) fb=cHoldB[c];
+    if((cCRA[c]&0x21)==1){ int u=fa+cTA[c]+1; if(u<best) best=u; }
+    if((cCRB[c]&0x61)==1){ int u=fb+cTB[c]+1; if(u<best) best=u; }
+    return best;
+}
+
+// A program waiting for the tape in a loop that reads CIA 1's interrupt
+// flags, BIT $DC0D / BEQ back or LDA $DC0D / AND #n / BEQ back, reads 0
+// again and again until a flag comes. Called on such a read of 0 (at the
+// read's cycle, the PC past its operand): when no flag, stall or interrupt
+// can come for a while, the loop's turns up to then are skipped at once.
+int CodeAt(int a){
+    a=a&65535;
+    int rm=rmap[a>>12];
+    if(rm<0) return -1;
+    return mem[rm+a];
+}
+
+int pollPc=-1;            // the loop PollSkip last recognised: the PC past
+int pollOp=0;             // its read, its opcode and the cycles of a turn
+int pollPer=0;
+
+void PollSkip(){
+    int pc=rPC;
+    int per=0;
+    int op=CodeAt(pc-3);
+    if(pc==pollPc) if(op==pollOp) per=pollPer;
+    if(per==0){
+        if(CodeAt(pc-1)!=0xdc) return;
+        if(CodeAt(pc-2)!=0x0d) return;
+        int br=pc;
+        if(op==0x2c){ per=7; br=pc; }                     // BIT $DC0D
+        else if(op==0xad){                                // LDA $DC0D
+            if(CodeAt(pc)!=0x29) return;                  // AND #n
+            per=9; br=pc+2;
+        } else return;
+        if(CodeAt(br)!=0xf0) return;                      // BEQ to the read
+        int off=CodeAt(br+1);
+        if(off<128) return;
+        int to=(br+2+off-256)&65535;
+        if(to!=pc-3) return;
+        if(((br+2)&0xff00)!=(to&0xff00)) return;          // the same page: 3 cycles
+        pollPc=pc; pollOp=op; pollPer=per;
+    }
+    int lim=cpuEnd;
+    if(stallFrom<lim) lim=stallFrom;
+    if(tapNext<lim) lim=tapNext;
+    if(lim-cy<3*per) return;
+    int u=CiaUnder(0); if(u<lim) lim=u;
+    u=CiaUnder(1); if(u<lim) lim=u;
+    int k=(lim-cy-2*per)/per;
+    if(k>0) cy=cy+k*per;
 }
 
 int Bcd(int v){ return ((v/10)<<4)|(v%10); }
@@ -377,6 +466,7 @@ int vicBank=0;            // CIA 2 port A bits 0-1, inverted: the VIC's 16K bank
 
 int CiaRead(int c, int r){
     CiaRun(c,cy);
+    if(c==0) if(tapMotor!=0) TapeRun(cy);
     if(r==0){
         int v=(cPra[c]|(~cDdra[c]))&255;
         if(c==0){
@@ -385,8 +475,8 @@ int CiaRead(int c, int r){
             v=v&(~KeyCols(pbOut));
             v=v&(~joy2);
         } else {
-            // the serial bus: no devices, DATA and CLOCK in read high
-            v=(v&0x3f)|0xc0;
+            // the serial bus: CLK and DATA as the drive and the C64 pull them
+            v=(v&0x3f)|(v&BusToC64());
         }
         return v&255;
     }
@@ -432,6 +522,7 @@ int CiaRead(int c, int r){
         if(cIrqOn[c]!=0) if(cIrqAt[c]<=cy) v=v|0x80;
         cIcr[c]=0;
         CiaIrqOut(c);
+        if(v==0) if(c==0) if(tapMotor!=0) if(irqLine==0) if(nmiPend==0) if(noPoll==0) if(iDelay==0) PollSkip();
         return v;
     }
     if(r==14) return cCRA[c]&0xef;
@@ -445,6 +536,7 @@ void CiaWriteRegs(int c, int r, int v);
 void CiaWrite(int c, int r, int v){
     CiaRun(c,cy);
     CiaWriteRegs(c,r,v);
+    if(c==1) if(r==0 || r==2) BusFromC64(cPra[1],cDdra[1]);
     int t=CiaNext();
     if(t>cy) if(t<cpuEnd) cpuEnd=t;
 }
@@ -525,6 +617,7 @@ void IoWrite(int a, int v){
 void WrPort(int a, int v){
     if(a==0) portDir=v; else portData=v;
     portLast=(portLast&(~portDir))|(portData&portDir);
+    TapeMotor();
     MapMemory();
     mem[0]=PortRead(0); mem[1]=PortRead(1);
 }
@@ -605,12 +698,15 @@ void ResetMachine(){
     MapMemory();
     mem[0]=PortRead(0); mem[1]=PortRead(1);
     CiaReset();
+    BusFromC64(cPra[1],cDdra[1]);
     VicReset();
     SidReset();
     irqLine=0; nmiLevel=0; nmiPend=0;
     stN=0; stI=0; stallFrom=1000000;
     for(int i=0;i<64;++i) keyDown[i]=0;
+    TapeRewind();
     CpuReset();
+    DrvPower();
 }
 
 void InitMachine(){
