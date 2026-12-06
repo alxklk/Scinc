@@ -666,20 +666,25 @@ int PpiReadC()
 
 // ---------------------------------------------------------------- 8237 DMA
 
-int dmaAddr[4];             // current address and count
-int dmaCount[4];
-int dmaBaseA[4];            // base (reloaded on auto-init)
-int dmaBaseC[4];
-int dmaModeR[4];
-int dmaPage[4];
+int dmaAddr[8];             // current address and count (4-7: the AT's
+int dmaCount[8];            // second controller, of words)
+int dmaBaseA[8];            // base (reloaded on auto-init)
+int dmaBaseC[8];
+int dmaModeR[8];
+int dmaPage[8];
 int dmaMask=15;
 int dmaFlip=0;
 int dmaStatus=0;
 int dmaCmd=0;
+#ifdef PCAT
+int dma2Mask=15;            // the second controller's mask (channels 4-7),
+int dma2Flip=0;             // flip-flop and status
+int dma2Status=0;
+#endif
 
 void DmaReset()
 {
-    for(int i=0;i<4;i++)
+    for(int i=0;i<8;i++)
     {
         dmaAddr[i]=0;
         dmaCount[i]=0;
@@ -692,7 +697,14 @@ void DmaReset()
     dmaFlip=0;
     dmaStatus=0;
     dmaCmd=0;
+#ifdef PCAT
+    dma2Mask=15;
+    dma2Flip=0;
+    dma2Status=0;
+#endif
 }
+
+void SbDmaRead();
 
 void DmaWrite(int port, int v)
 {
@@ -769,6 +781,7 @@ void DmaRefresh()
 int DmaRead(int port)
 {
     if(port<2||port==8)DmaRefresh();
+    SbDmaRead();
     if(port<8)
     {
         int c=port>>1;
@@ -822,6 +835,103 @@ int DmaByte(int c, int v, int dir)
     return r;
 }
 
+#ifdef PCAT
+// the AT's second controller (C0h-DFh): channels 4-7, a word a transfer;
+// channel 4 cascades the first
+void Dma2Write(int port, int v)
+{
+    int r=(port-0xC0)>>1;
+    if(r<8)
+    {
+        int c=4+(r>>1);
+        if((r&1)==0)
+        {
+            if(dma2Flip==0)dmaBaseA[c]=(dmaBaseA[c]&0xFF00)|v;
+            else dmaBaseA[c]=(dmaBaseA[c]&0xFF)|(v<<8);
+            dmaAddr[c]=dmaBaseA[c];
+        }
+        else
+        {
+            if(dma2Flip==0)dmaBaseC[c]=(dmaBaseC[c]&0xFF00)|v;
+            else dmaBaseC[c]=(dmaBaseC[c]&0xFF)|(v<<8);
+            dmaCount[c]=dmaBaseC[c];
+        }
+        dma2Flip=dma2Flip^1;
+        return;
+    }
+    if(r==10)
+    {
+        if((v&4)!=0)dma2Mask=dma2Mask|(1<<(v&3));
+        else dma2Mask=dma2Mask&~(1<<(v&3));
+    }
+    else if(r==11)dmaModeR[4+(v&3)]=v;
+    else if(r==12)dma2Flip=0;
+    else if(r==13)
+    {
+        dma2Mask=15;
+        dma2Flip=0;
+        dma2Status=0;
+    }
+    else if(r==14)dma2Mask=0;
+    else if(r==15)dma2Mask=v&15;
+}
+
+int Dma2Read(int port)
+{
+    SbDmaRead();
+    int r=(port-0xC0)>>1;
+    if(r<8)
+    {
+        int c=4+(r>>1);
+        int v=dmaAddr[c];
+        if((r&1)!=0)v=dmaCount[c];
+        if(dma2Flip!=0)v=v>>8;
+        dma2Flip=dma2Flip^1;
+        return v&255;
+    }
+    if(r==8)
+    {
+        int s=dma2Status;
+        dma2Status=dma2Status&0xF0;
+        return s;
+    }
+    return 255;
+}
+
+// a word for channel c (4-7), as DmaByte: the page's bit 0 is not used,
+// the address counts words
+int DmaWord(int c, int v, int dir)
+{
+    int k=c-4;
+    if((dma2Mask&(1<<k))!=0)return -1;
+    int a=(((dmaPage[c]&0xFE)<<16)|(dmaAddr[c]<<1))&AMASK;
+    int r=0;
+    int kind=(dmaModeR[c]>>2)&3;
+    if(kind==1)
+    {
+        WR(a,v&255)
+        WR((a+1)&AMASK,(v>>8)&255)
+    }
+    else if(kind==2)r=RD(a)|(RD((a+1)&AMASK)<<8);
+    if((dmaModeR[c]&32)!=0)dmaAddr[c]=(dmaAddr[c]-1)&65535;
+    else dmaAddr[c]=(dmaAddr[c]+1)&65535;
+    dmaCount[c]=(dmaCount[c]-1)&65535;
+    dmaTc=0;
+    if(dmaCount[c]==65535)
+    {
+        dmaTc=1;
+        dma2Status=dma2Status|(1<<k);
+        if((dmaModeR[c]&16)!=0)
+        {
+            dmaAddr[c]=dmaBaseA[c];
+            dmaCount[c]=dmaBaseC[c];
+        }
+        else dma2Mask=dma2Mask|(1<<k);
+    }
+    return r;
+}
+#endif
+
 // ---------------------------------------------------------------- ports
 
 int FdcRead(int port);
@@ -832,6 +942,12 @@ int VgaIn(int port);
 void VgaOut(int port, int v);
 void VgaBiosCall();
 void VgaBiosInit();
+
+int ComIn(int port);
+void ComOut(int port, int v);
+int sbType=0;              // the Sound Blaster (pcsb.h): 0 none, 1 Pro, 2 16
+int SbIn(int port);
+void SbOut(int port, int v);
 
 int nmiMask=0;
 int postCode=0;             // the last POST code on port 80h... (the XT has none)
@@ -857,6 +973,10 @@ int PortIn(int port)
     if(port==0x60)return kbdData;
     if(port==0x61)return ppiB;
     if(port==0x62)return PpiReadC();
+    if(sbType!=0)
+    {
+        if((port>=0x220&&port<0x230)||(port>=0x388&&port<0x38C))return SbIn(port);
+    }
     if(vgaOn!=0)
     {
         if(port>=0x3B0&&port<0x3E0)return VgaIn(port);
@@ -868,6 +988,7 @@ int PortIn(int port)
     if(port==0x3F7)return 0;
 #endif
     if(port>=0x3F0&&port<0x3F8)return FdcRead(port);
+    if(port>=0x3F8)return ComIn(port);
     return 255;
 }
 
@@ -905,6 +1026,7 @@ void PortOut(int port, int v)
     else if(port==0x83)dmaPage[1]=v&15;
     else if(port==0x87)dmaPage[0]=v&15;
     else if(port==0xA0)nmiMask=v;
+    else if(sbType!=0&&((port>=0x220&&port<0x230)||(port>=0x388&&port<0x38C)))SbOut(port,v);
     else if(vgaOn!=0&&port>=0x3B0&&port<0x3E0)VgaOut(port,v);
     else if(vgaOn!=0&&port==0xEE)
     {
@@ -923,6 +1045,7 @@ void PortOut(int port, int v)
     else if((port>=0x1F0&&port<0x1F8)||port==0x3F6)HdOut(port,v);
 #endif
     else if(port>=0x3F0&&port<0x3F8)FdcWrite(port,v);
+    else if(port>=0x3F8)ComOut(port,v);
 }
 
 // a word port: two bytes, but the AT's hard disk data port

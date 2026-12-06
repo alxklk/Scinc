@@ -1,14 +1,16 @@
 // pcxt.cpp - an IBM PC/XT (5160) emulator: 8088 at 4.77 MHz (or an 80286),
-// 640K, VGA or CGA, two floppy drives, the PC speaker. It boots GLaBIOS
+// 640K, VGA or CGA, two floppy drives, the PC speaker, a serial mouse on
+// COM1 (pcserial.h) and a Sound Blaster (pcsb.h, pcopl.h). It boots GLaBIOS
 // (roms/) and the FreeDOS floppy (disks/freedos.img). See README.md.
 //
-//   Scinc pcxt.cpp [-a disk] [-b disk] [-s scale] [-286 [MHz]] [-cga] [-f] [-q]
+//   Scinc pcxt.cpp [-a disk] [-b disk] [-s scale] [-286 [MHz]] [-cga] [-sb none|pro] [-f] [-q]
 //
 // A disk is a floppy image (.img .ima ...: 160K to 1.44M), a .zip with one,
 // or a URL of either; any other file dropped on the window is copied into
 // the root folder of the disk in drive B (pcfat.h). F12 opens the
 // emulator's menu (disks, new empty ones, reset, speed, sound, window); F11
-// switches turbo. Every other key goes to the PC.
+// switches turbo. Every other key goes to the PC. A click on the picture
+// captures the mouse for the PC (F12 lets it go).
 // Needs the helper libraries ../drop and ../net (pcxt-nodrop.cpp doesn't).
 #include <stdio.h>
 #define G_SCREEN_WIDTH 640
@@ -30,6 +32,7 @@ typedef char* pchar;
 #include "pcvga.h"
 #include "pcvgabios.h"
 #include "pcsound.h"
+#include "pcserial.h"
 // the CPU's fetch macros are done with: FB and FW are the file buffer's
 // readers from here on (as zxzip.h wants them)
 #undef FB
@@ -104,6 +107,8 @@ int FW(int i)
 #include "pcat.h"
 #include "pchd.h"
 #endif
+#include "pcopl.h"
+#include "pcsb.h"
 
 int EndsWith(char* s, char* e)
 {
@@ -379,6 +384,8 @@ void MachineReset()
     DmaReset();
     FdcReset();
     PicReset();
+    ComReset();
+    SbReset();
     irqLine=0;
     kbdHead=0;
     kbdTail=0;
@@ -472,6 +479,8 @@ void RunFrame(int render, int audio)
         if(pitIrqAt<t)t=pitIrqAt;
         if(kbdAt<t)t=kbdAt;
         if(fdcAt<t)t=fdcAt;
+        if(comAt<t)t=comAt;
+        if(sbAt<t)t=sbAt;
 #ifdef PCAT
         if(hdAt<t)t=hdAt;
 #endif
@@ -483,6 +492,8 @@ void RunFrame(int render, int audio)
         }
         if(cT>=kbdAt)KbdEvent();
         if(cT>=fdcAt)FdcEvent();
+        if(cT>=comAt)ComEvent();
+        if(cT>=sbAt)SbEvent();
 #ifdef PCAT
         if(cT>=hdAt)HdEvent();
 #endif
@@ -501,6 +512,8 @@ void RunFrame(int render, int audio)
     if(pitIrqAt!=NEVER)pitIrqAt=pitIrqAt-FRAME_T;
     if(kbdAt!=NEVER)kbdAt=kbdAt-FRAME_T;
     if(fdcAt!=NEVER)fdcAt=fdcAt-FRAME_T;
+    if(comAt!=NEVER)comAt=comAt-FRAME_T;
+    SbFrameEnd();
 #ifdef PCAT
     if(hdAt!=NEVER)hdAt=hdAt-FRAME_T;
 #endif
@@ -721,6 +734,37 @@ void TypeMore()
     if((frameNo&1)!=0)return;
     if(((kbdTail-kbdHead)&63)>8)return;
     int c=typeBuf[typePos];
+    if(typeRaw!=0&&c=='{'&&typePos+1<typeLen&&typeBuf[typePos+1]=='M')
+    {
+        // {Mdx,dy,b}: the mouse moved by dx, dy with buttons b (tests)
+        int mv[3];
+        mv[0]=0;
+        mv[1]=0;
+        mv[2]=0;
+        int k=0;
+        int sg=1;
+        int num=0;
+        int p=typePos+2;
+        while(p<=typeLen)
+        {
+            int d=0;
+            if(p<typeLen)d=typeBuf[p];
+            if(d=='-')sg=-1;
+            else if(d>='0'&&d<='9')num=num*10+d-'0';
+            else
+            {
+                if(k<3)mv[k]=sg*num;
+                k++;
+                num=0;
+                sg=1;
+                if(d=='}'||p>=typeLen)break;
+            }
+            p++;
+        }
+        MouseMotion(mv[0],mv[1],mv[2]);
+        typePos=p+1;
+        return;
+    }
     if(typeRaw!=0&&c=='{'&&typePos+3<typeLen)
     {
         if(typeBuf[typePos+1]=='-'&&typeBuf[typePos+3]=='}')
@@ -1064,6 +1108,20 @@ void MenuKey(int c)
         turbo=1-turbo;
         if(turbo!=0)Osd("turbo on"); else Osd("turbo off");
     }
+    else if(c=='k')
+    {
+        // none, the Pro, the 16 (the AT's)
+        sbType++;
+#ifdef PCAT
+        if(sbType>2)sbType=0;
+#else
+        if(sbType>1)sbType=0;
+#endif
+        SbReset();
+        if(sbType==0)Osd("no sound card");
+        else if(sbType==1)Osd("Sound Blaster Pro: SET BLASTER=A220 I5 D1 T4");
+        else Osd("Sound Blaster 16: SET BLASTER=A220 I5 D1 H5 T6");
+    }
     else if(c=='s')
     {
         soundOn=1-soundOn;
@@ -1109,7 +1167,7 @@ void DriveLine(int d, int y)
 void DrawMenu()
 {
     int c=0xffc0c0c0;
-    ORect(30,14,580,174,0xf0102040);
+    ORect(30,14,580,182,0xf0102040);
 #ifdef PCAT
     OT("IBM PC/AT IN SCINC          F12 or Esc: back to the PC",40,20,0xffffff60);
 #else
@@ -1149,6 +1207,10 @@ void DrawMenu()
     snprintf(m,64,"PgUp/PgDn  window scale: %d",winScale);
     OT(m,350,170,c);
 #endif
+    if(sbType==0)OT("K  sound card: none",40,182,c);
+    else if(sbType==1)OT("K  sound card: Sound Blaster Pro",40,182,c);
+    else OT("K  sound card: Sound Blaster 16",40,182,c);
+    OT("click the PC: the mouse",350,182,c);
 }
 
 void DrawSub()
@@ -1306,17 +1368,80 @@ void SetScale(int s)
 #endif
 }
 
+// The mouse: a click on the window captures the host's pointer (hidden,
+// kept in the window); its movement and buttons go to the serial mouse.
+// F12 (or the window losing the focus, or Esc in a page) lets it go.
+int mouseCap=0;
+int mouseB=0;
+
+void MouseRelease()
+{
+    if(mouseCap!=0)SetMouseCapture(0);
+    mouseCap=0;
+    mouseB=0;
+    MouseMotion(0,0,0);
+}
+
+void MouseButton(int bit, int down)
+{
+    if(down!=0)mouseB=mouseB|bit; else mouseB=mouseB&~bit;
+    MouseMotion(0,0,mouseB);
+}
+
+// once a frame: the movement since the last
+void MouseFrame()
+{
+    if(mouseCap==0)return;
+    int dx=0;
+    int dy=0;
+    if(GetMouseMotion(dx,dy)!=1)
+    {
+        MouseRelease();
+        Osd("mouse let go");
+        return;
+    }
+    if(dx!=0||dy!=0)MouseMotion(dx,dy,mouseB);
+}
+
 void HandleEvents()
 {
     SScincEvent ev;
     while(GetScincEvent(ev))
     {
+        int busy=0;
+        if(menuOn!=0||subMenu!=0||prompt>=0)busy=1;
+        if(ev.type=='MLDN'||ev.type=='MRDN')
+        {
+            if(mouseCap!=0)
+            {
+                if(ev.type=='MLDN')MouseButton(1,1); else MouseButton(2,1);
+            }
+            else if(busy==0&&ev.type=='MLDN')
+            {
+                if(SetMouseCapture(1)==1)
+                {
+                    mouseCap=1;
+                    Osd("mouse captured: F12 lets it go");
+                }
+            }
+            continue;
+        }
+        if(ev.type=='MLUP'||ev.type=='MRUP')
+        {
+            if(mouseCap!=0)
+            {
+                if(ev.type=='MLUP')MouseButton(1,0); else MouseButton(2,0);
+            }
+            continue;
+        }
         if(ev.type=='KBDN')
         {
             int k=ev.x;
             if(k==2012)
             {
-                // F12: the menu (a Shift held for the PC is let go)
+                // F12: the menu (a Shift held for the PC is let go); the
+                // mouse let go
+                MouseRelease();
                 menuOn=1-menuOn;
                 if(subMenu!=0)menuOn=0;
                 subMenu=0;
@@ -1491,6 +1616,12 @@ int main(int argc, pchar* argv)
     SetCpu(6);
     RtcFromHost();
 #endif
+    // the Sound Blaster: the Pro on the XT, the 16 on the AT
+#ifdef PCAT
+    sbType=2;
+#else
+    sbType=1;
+#endif
     int keyFrom=1900;       // -K N: from frame N (the prompt is up)
     int aGiven=0;
     int nDrops=0;
@@ -1509,6 +1640,22 @@ int main(int argc, pchar* argv)
                 aGiven=1;
             }
             else if(a[1]=='b')diskB=argv[i+1];
+            else if(a[1]=='w'&&a[2]=='a')
+            {
+                // -wav file: the sound as raw 16 bit stereo at 48 kHz
+                wavF=fopen(argv[i+1],"wb");
+            }
+            else if(a[1]=='s'&&a[2]=='b')
+            {
+                // -sb none|pro|16
+                char* t=argv[i+1];
+                if(t[0]=='p')sbType=1;
+                else if(t[0]=='1')sbType=2;
+                else sbType=0;
+#ifndef PCAT
+                if(sbType>1)sbType=1;
+#endif
+            }
             else if(a[1]=='s')scale=NumArg(argv[i+1]);
             else if(a[1]=='d')dumpAt=NumArg(argv[i+1]);
             else if(a[1]=='S')shotAt=NumArg(argv[i+1]);
@@ -1620,6 +1767,7 @@ int main(int argc, pchar* argv)
         if(keys[i]=='|')keys[i]=10;
     }
     CpuTables();
+    OplTables();
 #ifdef PCAT
     FpuInitTables();
     // GLaBIOS learns of the coprocessor from the XT's switch SW1-2
@@ -1733,6 +1881,7 @@ int main(int argc, pchar* argv)
     {
         Poll();
         HandleEvents();
+        MouseFrame();
 #ifdef PC_DROP
         PollDrops();
 #endif

@@ -439,7 +439,12 @@ int AtIn(int port)
     if(port==0x64)return (kbdFull&1)|(kbcCmdB&4)|0x10|(kbcStat8<<3);
     if(port==0x71)return CmosRead(cmosIdx);
     if(port==0x92)return (a20<<1)|(p92&1);
+    if(port==0x89)return dmaPage[6];
+    if(port==0x8A)return dmaPage[7];
+    if(port==0x8B)return dmaPage[5];
+    if(port==0x8F)return dmaPage[4];
     if((port>=0x80)&&(port<0x90))return 255;
+    if((port>=0xC0)&&(port<0xE0))return Dma2Read(port);
     if((port>=0xA0)&&(port<0xA2))return PicRead(1,port);
     return 255;
 }
@@ -496,6 +501,10 @@ int AtOut(int port, int v)
         else if(port==0x82)dmaPage[3]=v;
         else if(port==0x83)dmaPage[1]=v;
         else if(port==0x87)dmaPage[0]=v;
+        else if(port==0x89)dmaPage[6]=v;
+        else if(port==0x8A)dmaPage[7]=v;
+        else if(port==0x8B)dmaPage[5]=v;
+        else if(port==0x8F)dmaPage[4]=v;
         return 1;
     }
     if((port>=0xA0)&&(port<0xA2))
@@ -503,7 +512,11 @@ int AtOut(int port, int v)
         PicWrite(1,port,v);
         return 1;
     }
-    if((port>=0xC0)&&(port<0xE0))return 1;
+    if((port>=0xC0)&&(port<0xE0))
+    {
+        Dma2Write(port,v);
+        return 1;
+    }
     if(port==0xEC)
     {
         RegsHiSave();

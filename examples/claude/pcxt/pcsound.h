@@ -31,6 +31,8 @@ float sndPos=0;             // where the next sample starts (cycles)
 int sndLevel=0;             // the level at the start of the frame
 float hpX=0;                // DC removal
 int soundOn=1;
+FILE* wavF=0;               // -wav: the sound to a file (tests)
+char wavB[16384];
 float volume=0.25;
 
 void SpeakerChange()
@@ -138,9 +140,13 @@ void SnapEdges(int i, int a, int b)
     }
 }
 
-// makes the frame's samples (time 0..FRAME_T) and sends them out
+void SbMix(float* buf, float t0, float tps, int n, int heard);
+
+// makes the frame's samples (time 0..FRAME_T) and sends them out, with
+// the Sound Blaster's (pcsb.h)
 void SoundFrame(int send)
 {
+    float t0=sndPos;
     edN=0;
     for(int i=0;i<spCount;i++)
     {
@@ -189,6 +195,21 @@ void SoundFrame(int send)
     }
     sndLevel=lev;
     sndPos=t-FRAME_T;
+    int heard=0;
+    if(send!=0&&soundOn!=0)heard=1;
+    if(wavF!=0)heard=1;
+    SbMix(sbuf,t0,tps,n,heard);
+    if(wavF!=0)
+    {
+        // (tests) 16 bit stereo, 48 kHz, raw
+        for(int i=0;i<n*2;i++)
+        {
+            int v=sbuf[i]*32767;
+            wavB[i*2]=v&255;
+            wavB[i*2+1]=(v>>8)&255;
+        }
+        fwrite((void*)wavB,1,n*4,wavF);
+    }
     if(send!=0)
     {
         if(soundOn!=0)

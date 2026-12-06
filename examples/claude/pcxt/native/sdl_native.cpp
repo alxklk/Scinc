@@ -63,6 +63,8 @@ int (*callback)(SScincEvent)=nullptr;
 const int HELD=6000;
 unsigned char held[HELD];           // the keys down, by Scinc key code
 int mouseX=0,mouseY=0,mouseB=0;
+bool captured=false;                // SetMouseCapture: relative mouse mode
+int capDX=0,capDY=0;                // its movement not taken yet
 
 // drop.h's items: kind and text
 struct DropItem
@@ -262,6 +264,12 @@ void Translate(const SDL_Event& ev)
 		else if(ev.window.event==SDL_WINDOWEVENT_EXPOSED)Show();
 		else if(ev.window.event==SDL_WINDOWEVENT_FOCUS_LOST)
 		{
+			// the capture ends (as Scinc's)
+			if(captured)
+			{
+				SDL_SetRelativeMouseMode(SDL_FALSE);
+				captured=false;
+			}
 			// the keys held go up: a key let go in another window is never seen
 			for(int k=0;k<HELD;k++)
 				if(held[k])
@@ -333,6 +341,12 @@ void Translate(const SDL_Event& ev)
 		break;
 	}
 	case SDL_MOUSEMOTION:
+		if(captured)
+		{
+			capDX+=ev.motion.xrel;
+			capDY+=ev.motion.yrel;
+			break;
+		}
 		mouseX=ev.motion.x/scaleX;
 		mouseY=ev.motion.y/scaleY;
 		Push(Ev('MMOV',mouseX,mouseY));
@@ -583,6 +597,32 @@ void GetMouseState(int& x, int& y, int& buttons)
 	x=mouseX;
 	y=mouseY;
 	buttons=mouseB;
+}
+
+int SetMouseCapture(int on)
+{
+	if(!on)
+	{
+		if(captured)SDL_SetRelativeMouseMode(SDL_FALSE);
+		captured=false;
+		return 0;
+	}
+	if(captured)return 1;
+	if(!win||!(SDL_GetWindowFlags(win)&SDL_WINDOW_INPUT_FOCUS))return 0;
+	if(SDL_SetRelativeMouseMode(SDL_TRUE)!=0)return 0;
+	captured=true;
+	capDX=0;
+	capDY=0;
+	return 1;
+}
+
+int GetMouseMotion(int& dx, int& dy)
+{
+	dx=capDX;
+	dy=capDY;
+	capDX=0;
+	capDY=0;
+	return captured?1:0;
 }
 
 int KeyPressed(int code)

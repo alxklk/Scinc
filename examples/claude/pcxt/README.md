@@ -1,19 +1,19 @@
 # IBM PC/XT emulator
 
 An IBM PC/XT (model 5160) written in Scinc: an 8088 at 4.77 MHz (or an
-80286) with 640K of memory, a VGA (or CGA) card, two floppy drives and the
-PC speaker. It starts GLaBIOS, an open source XT BIOS, which boots FreeDOS
-from a floppy.
+80286) with 640K of memory, a VGA (or CGA) card, two floppy drives, the
+PC speaker, a serial mouse and a Sound Blaster Pro. It starts GLaBIOS, an
+open source XT BIOS, which boots FreeDOS from a floppy.
 
-    Scinc pcxt.cpp [-a disk] [-b disk] [-s scale] [-286 [MHz]] [-cga] [-f] [-q]
+    Scinc pcxt.cpp [-a disk] [-b disk] [-s scale] [-286 [MHz]] [-cga] [-sb none|pro] [-f] [-q]
 
 Run it from this folder: the BIOS is read from `roms/`, and drive A gets
 `disks/freedos.img` unless `-a` names another disk. `-b` puts a disk in
 drive B. A disk is a floppy image file, a `.zip` with one, or the URL of
 either. `-s 3` makes the window 3x (default 2x), `-286` puts an 80286 in
 place of the 8088 (at 6 MHz, or the MHz given), `-cga` puts a CGA card in
-the PC instead of the VGA, `-f` starts in turbo, and `-q` starts with the
-sound off.
+the PC instead of the VGA, `-sb` chooses the sound card (or none), `-f`
+starts in turbo, and `-q` starts with the sound off.
 
 Build the two helper libraries once (they handle dropping, pasting and
 downloading):
@@ -58,8 +58,12 @@ other keys go to the PC.
 | C | the CPU: 8088 at 4.77 MHz, 80286 at 6, 8 or 10 MHz (a reset between 8088 and 286) |
 | T | turbo on or off (also F11) |
 | S | sound on or off |
+| K | the sound card: none, Sound Blaster Pro, Sound Blaster 16 (the AT's) |
 | P | paste: a link to a disk, or text to type into the PC |
 | PgUp, PgDn | window scale |
+
+A click on the PC's picture captures the mouse (see "The mouse"); F12 lets
+it go.
 
 Changes the PC makes to a disk stay in memory until W writes them. A disk
 that came from a file is written back to that file; one downloaded or
@@ -179,13 +183,17 @@ keypad keys, and Num Lock switches them to digits.
   48 kHz sound by the time of every edge (beeps and the PWM tricks
   sound right).
 
-Not there on the XT: a hard disk (the AT has one), the serial and parallel ports, a mouse, an 8087, MDA, Hercules and EGA. The
+- **COM1** and its **serial mouse** (`pcserial.h`), and the **Sound
+  Blaster** (`pcsb.h`, `pcopl.h`): see "The mouse" and "The Sound Blaster".
+
+Not there on the XT: a hard disk (the AT has one), COM2 and the parallel
+port, an 8087, MDA, Hercules and EGA. The
 XT never had a VGA (it came four years later, with the PS/2); 8-bit VGA
 cards for the XT bus were sold, and this is one of those.
 
 ## The AT
 
-    Scinc pcat286.cpp [-a disk] [-b disk] [-hd image] [-286 MHz] [-cga] [-f] [-q] [-W] [-nofpu]
+    Scinc pcat286.cpp [-a disk] [-b disk] [-hd image] [-286 MHz] [-cga] [-sb none|pro|16] [-f] [-q] [-W] [-nofpu]
 
 `pcat286.cpp` defines `PCAT` and includes `pcxt.cpp`: the same window,
 menu, video, floppies and speaker, on an IBM PC/AT-like board.
@@ -256,13 +264,13 @@ Natively the AT at 6 MHz runs at about 1.75 times real time (the XT 286
 1.8, the 8088 6.8); real mode costs about the same as before, and the
 XT's core is unchanged (it is built without `PMODE`).
 
-Not there: a second hard disk, the serial and parallel ports, the 287's
+Not there: a second hard disk, COM2 and the parallel port, the 287's
 80 bit precision and its denormals (the host flushes those to zero), and
 its affine/projective infinity control.
 
 ## The 386
 
-    Scinc pcat386.cpp [-a disk] [-b disk] [-hd image] [-386 MHz] [-cga] [-f] [-q] [-W] [-nofpu]
+    Scinc pcat386.cpp [-a disk] [-b disk] [-hd image] [-386 MHz] [-cga] [-sb none|pro|16] [-f] [-q] [-W] [-nofpu]
 
 `pcat386.cpp` defines `CPU386` as well as `PCAT`: the AT above with an
 80386 at 16 MHz (menu C: 16, 20, 25 or 33 MHz) and 16M of memory, 15M of
@@ -305,6 +313,81 @@ Not there: the debug registers' breakpoints (DR0-DR7 hold what is
 written), the TLB test registers, the 386's LOADALL, the 387's 80 bit
 precision, and the timing of each memory access.
 
+## The mouse
+
+A Microsoft serial mouse on COM1: an 8250 UART at 3F8h on IRQ 4 (the
+divisor, the interrupt registers, the line and modem control and status,
+the loopback), with the mouse on its lines. DTR and RTS power the mouse,
+and it answers 'M'; its movement and its two buttons go in three byte
+packets at the line's rate (1200 baud: about 40 a second). It works on
+the XT, the AT and the 386, with any driver for a Microsoft mouse.
+
+A click on the PC's picture captures the mouse: the pointer is hidden and
+kept in the window, and its movement and buttons go to the PC's mouse
+(the click itself does not). F12 lets it go, as does the window losing
+the focus (in a page, Esc too). This is Scinc's `SetMouseCapture`; the
+native build does it with SDL's relative mouse mode.
+
+FreeDOS's driver, CuteMouse (CTMOUSE, `base/ctmouse.zip` in the FreeDOS
+1.3 repository), finds it by itself:
+
+    CuteMouse v2.1 beta4 [FreeDOS]
+    Installed at COM1 (03F8h/IRQ4) in Microsoft mode
+
+That CuteMouse needs a 186 or better (it uses PUSHA as it goes resident):
+the AT, or the XT with a 286 (C in the menu). On the 8088 it crashes, as it
+would on a real one; an older CuteMouse, or another driver, works there.
+
+## The Sound Blaster
+
+A Sound Blaster at 220h, IRQ 5, DMA 1: on the XT a Sound Blaster Pro 2, on
+the AT and the 386 a Sound Blaster 16 (K in the menu, or `-sb`, chooses;
+the 16 needs the AT's 16 bit DMA). Programs read where it is from the
+BLASTER variable:
+
+    SET BLASTER=A220 I5 D1 T4          (the Pro)
+    SET BLASTER=A220 I5 D1 H5 T6       (the 16)
+
+- **The DSP** (`pcsb.h`): version 3.02 (the Pro) or 4.05 (the 16). Reset,
+  the version, identification, test register and copyright (the 16)
+  commands; direct output (10h); 8 bit DMA output and input, single cycle
+  and auto-init, normal and high speed (14h, 1Ch, 90h, 91h, 24h, 2Ch, 98h,
+  99h), the time constant and the block size; the 16's commands (Bxh and
+  Cxh: 8 and 16 bit, signed or not, mono or stereo, with the rates of 41h
+  and 42h); silence (80h); pause, continue and the end of auto-init (D0h,
+  D4h, D5h, D6h, D9h, DAh); the speaker (D1h, D3h, D8h); the interrupts by
+  command (F2h, F3h); and E2h, the DMA identification. The interrupt is acknowledged by reading 22Eh (8 bit) or 22Fh (16
+  bit). ADPCM transfers take their time and raise their interrupts but
+  make no sound.
+- **DMA**: a transfer runs by time, each byte (or word) taken at its
+  moment of the sample rate, so a program that reads the DMA controller's
+  count sees where the sound is. The 16's 16 bit sound goes on channel 5,
+  the AT's second 8237 (C0h-DFh, its page registers 89h-8Fh).
+- **The mixer**: the Pro's CT1345 (master, voice, FM, CD, line volumes,
+  the stereo switch 0Eh) or the 16's CT1745 (its 5 bit volumes 30h-35h,
+  the Pro's registers mapped onto them, the IRQ and DMA settings 80h and
+  81h, the interrupt status 82h). The master, voice and FM volumes are
+  heard.
+- **The FM synthesizer** (`pcopl.h`): a Yamaha OPL3 (an OPL2, the AdLib's,
+  until a program sets its NEW bit) at 388h-38Bh, 220h-223h and 228h-229h.
+  It has the 36 operators in 18 channels (or four operator ones), all
+  eight waveforms, feedback, the envelopes with their key scaling of rate
+  and level, tremolo, vibrato, the rhythm mode's five drums, stereo, and
+  the two timers that programs find the chip by. The waveforms are made as
+  the chip makes them, from a table of the logarithms of a quarter sine and
+  a table of powers of 2; the drums take phase bits and a noise
+  generator as the chip's do. The envelope times are the data sheet's.
+  Each register write takes effect at its own sample.
+
+The sound of each frame, the speaker's, the DSP's (through a filter at
+about half its rate) and the FM's, is mixed into 48 kHz stereo. The FM
+costs time only while a note sounds. In the interpreter the AT runs a
+MIDI song through the FM at about 2.2 times real time, as fast as with no
+sound.
+
+FreeDOS's DOSMid (`sound/dosmid.zip`) plays MIDI files on the FM
+(`dosmid /noxms /opl song.mid`: the boot disk loads no XMS driver).
+
 ## Native build
 
     native/build.sh                     # pcxt, pcat286 and pcat386 into native/build/
@@ -343,7 +426,10 @@ display or sound card.
 | `pcvga.h` | the VGA |
 | `pcvgabios.h` | the VGA's BIOS |
 | `pcvgadata.h` | its fonts, parameter table and palettes, generated by `genvga.py` from the LGPL VGABIOS |
-| `pcsound.h` | the speaker |
+| `pcsound.h` | the speaker, and the frame's sound to the host |
+| `pcserial.h` | COM1 (an 8250) and the serial mouse |
+| `pcsb.h` | the Sound Blaster: the DSP, its DMA, the mixer, the ports |
+| `pcopl.h` | the Sound Blaster's FM synthesizer, an OPL3 |
 | `pcat286.cpp` | the AT: `PCAT` and `pcxt.cpp` |
 | `pcat386.cpp` | the AT with a 386: `CPU386`, `PCAT` and `pcxt.cpp` |
 | `cpu386.h` | the 386, generated by `gen_386.py` |
@@ -354,7 +440,7 @@ display or sound card.
 | `pcfont.h` | the 8x8 code page 437 font, generated by `genfont.py` from font8x8 (public domain) |
 | `cputest.cpp`, `sst_convert.py`, `sst286_convert.py` | the CPU tests |
 | `cputest386.cpp`, `sst386_convert.py` | the 386's CPU tests |
-| `attests/` | the AT's test programs (`pmtest.s`, `hdtest.s`, `pm386.s`, `mbr.s`, `fpuchk.s`, `gen_fputest.py`, `fpucmp.py`) and `build.sh` |
+| `attests/` | the test programs (`pmtest.s`, `hdtest.s`, `pm386.s`, `mbr.s`, `fpuchk.s`, `gen_fputest.py`, `fpucmp.py`, `sbtest.s`, `sbcheck.py`, `mstest.s`) and `build.sh` |
 | `native/` | the native build: `build.sh` and what Scinc gives by itself |
 | `mkdisk.sh` | makes `disks/freedos.img` |
 | `roms/glabios.rom` | GLaBIOS 0.4.2 (GPLv3), see `roms/README.md` |
@@ -420,6 +506,10 @@ boots FreeDOS and shows the directory and the memory, and the speed:
 
     2400 frames in 5.3 s: 7.5x real time
 
+`{Mdx,dy,b}` moves the mouse by dx, dy (down is +) with the buttons b
+held (1 left, 2 right), and `-wav file` writes the sound to a file (raw
+16 bit stereo at 48 kHz, every frame's, also with `-d`).
+
 `-d` prints the VGA's text screen (or says it shows graphics). Scinc keeps
 only about 512 bytes of command line arguments in all and drops the ones
 past that, so a long key script goes in a file: `-k @keys.txt` (a line
@@ -428,7 +518,7 @@ break is Enter).
 The AT's protected mode and hard disk have tests of their own, DOS
 programs written in GNU assembler:
 
-    attests/build.sh            # attests/out: PMTEST.COM, HDTEST.COM, PM386.COM, pm.img, hd.img
+    attests/build.sh            # attests/out: PMTEST.COM, HDTEST.COM, PM386.COM, SBTEST.COM, MSTEST.COM, pm.img, hd.img
     Scinc pcat286.cpp -b attests/out/pm.img -d 2600 -k 'b:|pmtest|'
 
 PMTEST makes 88 checks (it prints them in hex, "checks 0058"). In real mode
@@ -484,6 +574,34 @@ FPUTEST.COM, which compares and prints the count:
 
     FPUTEST 569 tests, 0000 failed (hex)
     FPUCHK ok
+
+SBTEST checks the Sound Blaster by its ports, as a game's driver does,
+and plays: the DSP's reset and version; 8 bit DMA output single cycle and
+auto-init (6 blocks, the last after DAh) at 22222 Hz; the Pro's stereo by
+its mixer at high speed, or the 16's 16 bit stereo on DMA 5 (6 blocks,
+D9h); the OPL's timers as AdLib's detection reads them, a 440 Hz note, and
+the note on the left only in OPL3 mode. `-wav` records it, and
+`sbcheck.py` finds each part's tone, side and length:
+
+    Scinc pcxt.cpp -b attests/out/pm.img -d 2600 -wav xt.raw -k 'b:|sbtest|'
+    python3 attests/sbcheck.py xt.raw pro
+    Scinc pcat286.cpp -b attests/out/pm.img -d 2300 -K 1100 -wav at.raw -k 'b:|sbtest|'
+    python3 attests/sbcheck.py at.raw 16
+
+    DSP reset, version: 00AA 04 05
+    8 bit single cycle, interrupts: 0001
+    8 bit auto-init, interrupts: 0006
+    16 bit stereo auto-init, interrupts: 0006
+    OPL status before, after the timer: 00 C0
+    ...
+      18.76 s   1.14 s  left  444 Hz  right  444 Hz
+      20.08 s   0.62 s  left  444 Hz  right    0 Hz
+      20.90 s   0.54 s  left  440 Hz  right  440 Hz
+      21.54 s   0.48 s  left  440 Hz  right    0 Hz
+    all 4 parts as expected
+
+It passes on all three, in the interpreter and natively. MSTEST prints the
+mouse driver's position and buttons as they change (see `mstest.s`).
 
 FPUTEST also writes FPU.OUT, the raw results, and `fpucmp.py` lists each
 difference. FPUCHK checks what the comparison can't: FNINIT's state, an

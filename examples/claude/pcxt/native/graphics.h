@@ -170,6 +170,11 @@ int SetEventCallback(int (*func)(SScincEvent));
 void Poll();
 int GetScincEvent(SScincEvent& e);
 void GetMouseState(int& x, int& y, int& buttons);
+// mouse capture: the pointer hidden and kept in the window (only a focused
+// window captures; losing the focus ends it); GetMouseMotion gives the
+// movement since its last call, and 1 while captured
+int SetMouseCapture(int on);
+int GetMouseMotion(int& dx, int& dy);
 int KeyPressed(int code);
 // text in Scinc's bitmap fonts: stexts font 0 is 6x12, 1 is 9x16; stext is font 0
 int stext(const char* s, int x, int y, int argb);
