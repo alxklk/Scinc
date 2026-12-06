@@ -90,7 +90,7 @@ void HdMove(int lba, int o, int dir)
     int b=lba*512;
     for(int i=0;i<512;i++)
     {
-        int a=(sb[0]+((rg[3]+o+i)&65535))&AMASK;
+        int a=LIN(sb[0]+((rg[3]+o+i)&65535),1-dir);
         if(dir==0)
         {
             WR(a,HdB(b+i))
@@ -189,7 +189,7 @@ int FdInt13()
                 }
                 for(int j=0;j<512;j++)
                 {
-                    int a=(sb[0]+((rg[3]+i*512+j)&65535))&AMASK;
+                    int a=LIN(sb[0]+((rg[3]+i*512+j)&65535),ah==2);
                     if(ah==2)
                     {
                         WR(a,dsk[off+j])

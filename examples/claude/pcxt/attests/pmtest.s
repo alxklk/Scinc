@@ -549,6 +549,11 @@ rm_back2:
 rm_tests:
     mov ah, 0x88
     int 0x15
+    # 3M of extended memory (pcat286), or 15M (pcat386)
+    cmp ax, 0x3C00
+    jne 1f
+    mov ax, 0x0C00
+1:
     CHK 0x0C00
     push es
     mov ah, 0xC0

@@ -219,22 +219,39 @@ int FpChk(int n, int w)
     return 0;
 }
 
+#ifdef CPU386
+// the operand's bytes (a fault stops the instruction after the ESC)
+int FpRdB(int i)
+{
+    if(faultN>=0)return 0;
+    return Rd8(eaSeg,(eaOff+i)&(asz*-65536|65535));
+}
+#else
 int FpRdB(int i)
 {
     int x=0;
     LBR(x,eaSeg,(eaOff+i)&65535)
     return x;
 }
+#endif
 
 int FpRdW(int i)
 {
     return FpRdB(i)|(FpRdB(i+1)<<8);
 }
 
+#ifdef CPU386
+void FpWrB(int i, int v)
+{
+    if(faultN>=0)return;
+    Wr8(eaSeg,(eaOff+i)&(asz*-65536|65535),v);
+}
+#else
 void FpWrB(int i, int v)
 {
     WR(PH(eaSeg,(eaOff+i)&65535),v&255)
 }
+#endif
 
 void FpWrW(int i, int v)
 {
@@ -618,6 +635,14 @@ void FpCom(double a, double b)
     else if(a==b)fsw=fsw|0x4000;
 }
 
+// the 387's FUCOM: as FCOM, no invalid operation for NaNs
+void FpUcom(double a, double b)
+{
+    int f0=fx;
+    FpCom(a,b);
+    fx=f0;
+}
+
 // e^t - 1, exact near 0
 double FpExpm1(double t)
 {
@@ -671,8 +696,9 @@ double FpLog2p1(double x)
 }
 
 // FPREM: ST(0) = ST(0) - q*ST(1), q chopped; C0 C3 C1 the low bits of q,
-// C2 when the exponents are 64 or more apart (a part done)
-void FpPrem()
+// C2 when the exponents are 64 or more apart (a part done). The 387's
+// FPREM1 (ieee 1): q rounded to the nearest (even)
+void FpPrem(int ieee)
 {
     double a=FpSt(0);
     double b=FpSt(1);
@@ -715,6 +741,15 @@ void FpPrem()
         {
             r=r-t;
             q=q|1;
+        }
+    }
+    if((ieee!=0)&(kmin==0))
+    {
+        // past half of B (or half, q odd): one more, the remainder negative
+        if((r>B-r)|((r==B-r)&((q&1)!=0)))
+        {
+            r=r-B;
+            q=q+1;
         }
     }
     if(a<0.0)r=-r;
@@ -772,8 +807,58 @@ int FpTag()
     return t;
 }
 
+#ifdef CPU386
+// the 387's 32 bit layouts (operand size 32): 28 bytes, each item a dword
+int FpEnvLen()
+{
+    if(osz!=0)return 28;
+    return 14;
+}
+
+void FpWrD(int i, int v)
+{
+    FpWrW(i,v);
+    FpWrW(i+2,v>>16);
+}
+
+int FpRdD(int i)
+{
+    return (FpRdW(i)&65535)|(FpRdW(i+2)<<16);
+}
+#else
+int FpEnvLen()
+{
+    return 14;
+}
+#endif
+
 void FpStEnv()
 {
+#ifdef CPU386
+    if(osz!=0)
+    {
+        FpWrD(0,fcw);
+        FpWrD(4,FpSw());
+        FpWrD(8,FpTag());
+        if((pe!=0)&(v86==0))
+        {
+            FpWrD(12,fipOff);
+            FpWrD(16,fipSel|(fopc<<16));
+            FpWrD(20,fdpOff);
+            FpWrD(24,fdpSel);
+        }
+        else
+        {
+            int ia=(fipSel<<4)+fipOff;
+            int da=(fdpSel<<4)+fdpOff;
+            FpWrD(12,ia&65535);
+            FpWrD(16,((ia>>16)<<12)|fopc);
+            FpWrD(20,da&65535);
+            FpWrD(24,(da>>16)<<12);
+        }
+        return;
+    }
+#endif
     FpWrW(0,fcw);
     FpWrW(2,FpSw());
     FpWrW(4,FpTag());
@@ -797,6 +882,38 @@ void FpStEnv()
 
 void FpLdEnv()
 {
+#ifdef CPU386
+    if(osz!=0)
+    {
+        fcw=FpRdW(0);
+        int sw3=FpRdW(4);
+        ftop=(sw3>>11)&7;
+        fsw=sw3&~0x3800;
+        int tw3=FpRdW(8);
+        for(int p=0;p<8;p++)
+        {
+            fempty[p]=0;
+            if(((tw3>>(p*2))&3)==3)fempty[p]=1;
+        }
+        if((pe!=0)&(v86==0))
+        {
+            fipOff=FpRdD(12);
+            fipSel=FpRdW(16);
+            fopc=FpRdW(18)&0x7FF;
+            fdpOff=FpRdD(20);
+            fdpSel=FpRdW(24);
+        }
+        else
+        {
+            fipOff=FpRdW(12);
+            fipSel=(FpRdD(16)>>12)<<12;
+            fopc=FpRdW(16)&0x7FF;
+            fdpOff=FpRdW(20);
+            fdpSel=(FpRdD(24)>>12)<<12;
+        }
+        return;
+    }
+#endif
     fcw=FpRdW(0);
     int sw=FpRdW(2);
     ftop=(sw>>11)&7;
@@ -882,7 +999,7 @@ void FpMemOp(int o, int reg)
         }
         else if(reg==4)
         {
-            if(FpChk(14,0)!=0)return;
+            if(FpChk(FpEnvLen(),0)!=0)return;
             FpLdEnv();
             fpClk=40;
         }
@@ -894,7 +1011,7 @@ void FpMemOp(int o, int reg)
         }
         else if(reg==6)
         {
-            if(FpChk(14,1)!=0)return;
+            if(FpChk(FpEnvLen(),1)!=0)return;
             FpStEnv();
             fcw=fcw|0x3F;
             fpClk=45;
@@ -961,16 +1078,16 @@ void FpMemOp(int o, int reg)
         }
         else if(reg==4)
         {
-            if(FpChk(94,0)!=0)return;
+            if(FpChk(FpEnvLen()+80,0)!=0)return;
             FpLdEnv();
-            for(int i=0;i<8;i++)fr[(ftop+i)&7]=FpLdM80(14+i*10);
+            for(int i=0;i<8;i++)fr[(ftop+i)&7]=FpLdM80(FpEnvLen()+i*10);
             fpClk=210;
         }
         else if(reg==6)
         {
-            if(FpChk(94,1)!=0)return;
+            if(FpChk(FpEnvLen()+80,1)!=0)return;
             FpStEnv();
-            for(int i=0;i<8;i++)FpStM80(14+i*10,fr[(ftop+i)&7]);
+            for(int i=0;i<8;i++)FpStM80(FpEnvLen()+i*10,fr[(ftop+i)&7]);
             FpuReset();
             fpClk=210;
         }
@@ -1192,9 +1309,52 @@ void FpD9(int m)
     else if(m==0xF7)ftop=(ftop+1)&7;
     else if(m==0xF8)
     {
-        FpPrem();
+        FpPrem(0);
         fpClk=125;
     }
+#ifdef CPU386
+    else if(m==0xF5)
+    {
+        // the 387's FPREM1
+        FpPrem(1);
+        fpClk=125;
+    }
+    else if((m==0xFB)|(m==0xFE)|(m==0xFF))
+    {
+        // the 387's FSINCOS, FSIN, FCOS: past 2^63 C2, nothing done
+        a=FpSt(0);
+        fpClk=250;
+        if(FpBlocked()!=0)return;
+        fsw=fsw&~0x0400;
+        double aa=a;
+        if(a<0.0)aa=-a;
+        if(FpIsNan(a)!=0)
+        {
+            if(m==0xFB)FpPush(a);
+            return;
+        }
+        if(FpIsNan(a-a)!=0)
+        {
+            fx=fx|FIE;
+            if(FpBlocked()!=0)return;
+            FpSet(0,fpNan);
+            if(m==0xFB)FpPush(fpNan);
+            return;
+        }
+        if(aa>=9.2233720368547758e18)
+        {
+            fsw=fsw|0x0400;
+            return;
+        }
+        if(m==0xFE)FpSet(0,FpPrec(sin(a)));
+        else if(m==0xFF)FpSet(0,FpPrec(cos(a)));
+        else
+        {
+            FpSet(0,FpPrec(sin(a)));
+            FpPush(FpPrec(cos(a)));
+        }
+    }
+#endif
     else if(m==0xFA)
     {
         a=FpSt(0);
@@ -1332,6 +1492,27 @@ void FpRegOp(int o, int m)
         else if(m==0xE3)FpuReset();
         return;
     }
+#ifdef CPU386
+    if((o==0xDA)&(m==0xE9))
+    {
+        // the 387's FUCOMPP: a quiet NaN is no invalid operation
+        FpUcom(FpSt(0),FpSt(1));
+        fpClk=45;
+        if(FpBlocked()!=0)return;
+        FpPop();
+        FpPop();
+        return;
+    }
+    if((o==0xDD)&((reg==4)|(reg==5)))
+    {
+        // FUCOM, FUCOMP
+        FpUcom(FpSt(0),FpSt(i));
+        fpClk=45;
+        if(FpBlocked()!=0)return;
+        if(reg==5)FpPop();
+        return;
+    }
+#endif
     if(o==0xDD)
     {
         if(reg==0)fempty[(ftop+i)&7]=1;
@@ -1355,7 +1536,7 @@ void FpRegOp(int o, int m)
     }
     if(o==0xDF)
     {
-        if(m==0xE0)rg[0]=FpSw();
+        if(m==0xE0)rg[0]=(rg[0]&-65536)|FpSw();
         else if(reg==0)
         {
             fempty[(ftop+i)&7]=1;

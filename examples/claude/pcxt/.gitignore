@@ -1,4 +1,4 @@
-# made by mkdisk.sh, sst_convert.py, attests/build.sh, the tests and -S;
+# made by mkdisk.sh, sst_convert.py, attests/build.sh, native/build.sh, the tests and -S;
 # disks made with the menu (N) or by dropping files
 fdwork/
 sst/
@@ -6,6 +6,9 @@ cputests.txt
 pcxt_shot.png
 sst286/
 cputests286.txt
+sst386/
+cputests386.txt
+native/build/
 attests/out/
 disks/new*.img
 disks/disks.lst

@@ -18,6 +18,20 @@
 #define NEVER 1000000000
 #define RAM_TOP 655360         // 640K
 
+#ifdef CPU386
+// 16M: 640K, the adapters' 384K, 15M of extended memory at 100000h; the
+// 386's 32 address lines cut to the AT's 24, and A20 by its gate (amask)
+#define PMODE
+#define FPU
+#define AMASK amask
+#define EXT_TOP 0x1000000
+#define MEMSIZE 0x1000000
+#define RAMLO RAM_TOP
+int mem[16777220];
+int amask=0xFFFFFF;
+#endif
+// (no #else nested in a skipped #ifdef: Scinc's preprocessor would take it)
+#ifndef CPU386
 #ifdef PCAT
 // 4M: 640K, the adapters' 384K, 3M of extended memory at 100000h. The
 // 24 address lines are cut to 22 (the memory there is), and A20 by its
@@ -28,8 +42,10 @@
 #define EXT_TOP 0x400000
 int mem[4194304];
 int amask=0x2FFFFF;
-#else
+#endif
+#ifndef PCAT
 int mem[1048576];
+#endif
 #endif
 
 int vgaOn=1;                // the video card: the VGA (1) or the CGA (0)
@@ -75,7 +91,52 @@ int PortInW(int port);
 void PortOutW(int port, int v);
 int IrqAck();
 
+#ifdef CPU386
+#include "cpu386.h"
+// the guest's linear address la as a physical one, for the BIOS's own
+// handlers (they run in real or virtual 8086 mode: the latter may page)
+int LinPhys(int la, int wr)
+{
+    if(pg==0)return la&amask;
+    int f=faultN;
+    int e=faultE;
+    int c2=cr2;
+    int u=usr;
+    usr=0;
+    int a=Xlat(la,wr);
+    usr=u;
+    faultN=f;
+    faultE=e;
+    cr2=c2;
+    if(a<0)return la&amask;
+    return a;
+}
+#define LIN(a,w) LinPhys(a,w)
+// the BIOS's handlers see and set 16 bit registers: the top halves are
+// put aside meanwhile
+int regHi[8];
+void RegsHiSave()
+{
+    for(int i=0;i<8;i++)
+    {
+        regHi[i]=rg[i]&-65536;
+        rg[i]=rg[i]&65535;
+    }
+}
+void RegsHiMerge()
+{
+    for(int i=0;i<8;i++)rg[i]=regHi[i]|(rg[i]&65535);
+}
+#else
 #include "cpu8088.h"
+#define LIN(a,w) ((a)&AMASK)
+void RegsHiSave()
+{
+}
+void RegsHiMerge()
+{
+}
+#endif
 
 #ifndef PCAT
 // a triple fault: the XT has no protected mode
@@ -845,8 +906,18 @@ void PortOut(int port, int v)
     else if(port==0x87)dmaPage[0]=v&15;
     else if(port==0xA0)nmiMask=v;
     else if(vgaOn!=0&&port>=0x3B0&&port<0x3E0)VgaOut(port,v);
-    else if(vgaOn!=0&&port==0xEE)VgaBiosCall();
-    else if(vgaOn!=0&&port==0xEF)VgaBiosInit();
+    else if(vgaOn!=0&&port==0xEE)
+    {
+        RegsHiSave();
+        VgaBiosCall();
+        RegsHiMerge();
+    }
+    else if(vgaOn!=0&&port==0xEF)
+    {
+        RegsHiSave();
+        VgaBiosInit();
+        RegsHiMerge();
+    }
     else if(vgaOn==0&&port>=0x3D0&&port<0x3E0)CgaWrite(port,v);
 #ifdef PCAT
     else if((port>=0x1F0&&port<0x1F8)||port==0x3F6)HdOut(port,v);

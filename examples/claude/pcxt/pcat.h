@@ -24,11 +24,31 @@ int p92=0;                  // port 92h
 
 void AtResetCpu();
 
+#ifdef CPU386
+// GLaBIOS's POST times its DMA test (channel 0's terminal count) with a
+// loop: faster than about 10 MHz it gives up. The POST runs at 8 MHz, the
+// boot (INT 19h) brings the 386's speed back
+int cpuMulRun=0;
+void PostSpeed()
+{
+    if(cpuMulRun==0)cpuMulRun=cpuMul;
+    cpuMul=(256*477)/(100*8);
+}
+void BootSpeed()
+{
+    if(cpuMulRun!=0)cpuMul=cpuMulRun;
+    cpuMulRun=0;
+}
+#endif
+
 void SetA20(int on)
 {
     a20=on;
     if(on!=0)amask=EXT_TOP-1;
     else amask=(EXT_TOP-1)&~0x100000;
+#ifdef CPU386
+    fpLa=-1;
+#endif
 }
 
 // a byte from the 8042 itself: straight into its output buffer (no IRQ)
@@ -486,12 +506,16 @@ int AtOut(int port, int v)
     if((port>=0xC0)&&(port<0xE0))return 1;
     if(port==0xEC)
     {
+        RegsHiSave();
         AtRomInit();
+        RegsHiMerge();
         return 1;
     }
     if(port==0xED)
     {
+        RegsHiSave();
         AtRomCall();
+        RegsHiMerge();
         return 1;
     }
     return 0;
@@ -612,7 +636,7 @@ void AtRomInit()
 // the flags the interrupt returns with (in its IRET frame): CF and ZF
 void RetFlags(int cf, int zf)
 {
-    int a=(sb[2]+((rg[4]+4)&65535))&AMASK;
+    int a=LIN(sb[2]+((rg[4]+4)&65535),1);
     int f=mem[a]&~(CF|ZF);
     if(cf!=0)f=f|CF;
     if(zf!=0)f=f|ZF;
@@ -623,7 +647,7 @@ void RetFlags(int cf, int zf)
 // destination's (in the GDT at ES:SI), A20 on
 void BlockMove()
 {
-    int g=(sb[0]+rg[6])&0xFFFFF;
+    int g=LIN(sb[0]+(rg[6]&65535),0);
     int src=(mem[g+0x12]|(mem[g+0x13]<<8)|(mem[g+0x14]<<16))&(EXT_TOP-1);
     int dst=(mem[g+0x1A]|(mem[g+0x1B]<<8)|(mem[g+0x1C]<<16))&(EXT_TOP-1);
     int n=rg[1]*2;
@@ -641,7 +665,13 @@ void BlockMove()
 // caller with CS=30h
 void ToProtected()
 {
-    int g=(sb[0]+rg[6])&0xFFFFF;
+    int g=LIN(sb[0]+(rg[6]&65535),0);
+#ifdef CPU386
+    gdtL=mem[g+8]|(mem[g+9]<<8);
+    gdtB=mem[g+10]|(mem[g+11]<<8)|(mem[g+12]<<16);
+    idtL=mem[g+16]|(mem[g+17]<<8);
+    idtB=mem[g+18]|(mem[g+19]<<8)|(mem[g+20]<<16);
+#else
     dtr[0]=mem[g+8]|(mem[g+9]<<8);
     dtr[1]=mem[g+10]|(mem[g+11]<<8);
     dtr[2]=mem[g+12];
@@ -649,6 +679,7 @@ void ToProtected()
     dtr[4]=mem[g+18]|(mem[g+19]<<8);
     dtr[5]=mem[g+20];
     idtBase=dtr[4]|(dtr[5]<<16);
+#endif
     int m0=picImr[0];
     int m1=picImr[1];
     PicWrite(0,0x20,0x11);
@@ -662,6 +693,18 @@ void ToProtected()
     PicWrite(1,0xA1,0x01);
     PicWrite(1,0xA1,m1);
     SetA20(1);
+#ifdef CPU386
+    int sa_=LIN(sb[2]+(rg[4]&65535),0);
+    int nip=mem[sa_]|(mem[sa_+1]<<8);
+    rg[4]=(rg[4]+6)&65535;
+    SetCr(0,cr0|1);
+    SetCpl(0);
+    LoadSeg(3,0x18);
+    LoadSeg(0,0x20);
+    LoadSeg(2,0x28);
+    if(ReadDesc(0x30)==0)SegLoadD(1,0x30);
+    faultN=-1;
+#else
     int nip=PW(sb[2]+rg[4]);
     rg[4]=(rg[4]+6)&65535;
     msw=msw|1;
@@ -671,6 +714,7 @@ void ToProtected()
     SegLoad(0,0x20,DescAddr(0x20));
     SegLoad(2,0x28,DescAddr(0x28));
     SegLoad(1,0x30,DescAddr(0x30));
+#endif
     ip=nip;
     fl=fl&~IFL;
     SetAH(0);
@@ -778,6 +822,9 @@ void AtRomCall()
     {
         // the boot: GLaBIOS's POST masked IRQ 2 (the second PIC) again
         PicWrite(0,0x21,picImr[0]&0xFB);
+#ifdef CPU386
+        BootSpeed();
+#endif
         done=Int19();
     }
     else if(k==3)done=Int1A();

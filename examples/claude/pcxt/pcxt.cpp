@@ -395,6 +395,9 @@ void MachineReset()
     HdReset();
     FpuReset();
 #endif
+#ifdef CPU386
+    PostSpeed();
+#endif
 }
 
 void PowerOn()
@@ -425,6 +428,17 @@ void PowerOn()
 // terminal count, and it stops with "POST Error 0400 DMA".
 int cpuMHz=0;
 
+#ifdef CPU386
+// the 386 at 16, 20, 25 or 33 MHz (the core counts the 386's clocks)
+void SetCpu(int mhz)
+{
+    if(mhz<16)mhz=16;
+    cpuMHz=mhz;
+    cpuMul=(256*477)/(100*mhz);
+    fpuMul=2;
+    cpuMulRun=0;
+}
+#else
 void SetCpu(int mhz)
 {
 #ifdef PCAT
@@ -440,6 +454,7 @@ void SetCpu(int mhz)
     cpu286=1;
     cpuMul=(256*477)/(300*mhz);
 }
+#endif
 
 // ---------------------------------------------------------------- a frame
 
@@ -1010,6 +1025,16 @@ void MenuKey(int c)
     }
     else if(c=='c')
     {
+#ifdef CPU386
+        // 386 at 16, 20, 25, 33 MHz
+        if(cpuMHz<20)SetCpu(20);
+        else if(cpuMHz<25)SetCpu(25);
+        else if(cpuMHz<33)SetCpu(33);
+        else SetCpu(16);
+        char m[64];
+        snprintf(m,64,"80386, %d MHz",cpuMHz);
+        Osd(m);
+#else
         // 8088, 286 at 6, 8, 10 MHz; a reset when the CPU changes (the AT:
         // the 286's speeds)
         int was=cpu286;
@@ -1026,6 +1051,7 @@ void MenuKey(int c)
         else if(was==0)snprintf(m,64,"80286, %d MHz (reset)",cpuMHz);
         else snprintf(m,64,"80286, %d MHz",cpuMHz);
         Osd(m);
+#endif
     }
     else if(c=='v')
     {
@@ -1108,8 +1134,12 @@ void DrawMenu()
     if(turbo!=0)OT("T  turbo: on (F11)",40,146,c); else OT("T  turbo: off (F11)",40,146,c);
     if(soundOn!=0)OT("S  sound: on",40,158,c); else OT("S  sound: off",40,158,c);
     char cm[64];
+#ifdef CPU386
+    snprintf(cm,64,"C  CPU: 80386, %d MHz",cpuMHz);
+#else
     if(cpuMHz==0)snprintf(cm,64,"C  CPU: 8088, 4.77 MHz");
     else snprintf(cm,64,"C  CPU: 80286, %d MHz",cpuMHz);
+#endif
     OT(cm,350,158,c);
 #ifdef PC_DROP
     OT("P  paste: a link to a disk, or text to type",40,170,c);
@@ -1417,8 +1447,16 @@ void DumpCpu()
     printf("DS %04x ES %04x SS %04x fl %04x halted %d  PIC irr %02x isr %02x imr %02x  mode %02x\n",
         sr[3],sr[0],sr[2],fl,halted,picIrr[0],picIsr[0],picImr[0],cgaMode);
 #ifdef PCAT
+#ifdef CPU386
+    printf("CR0 %08x CR3 %08x CPL %d VM %d  A20 %d  PIC2 irr %02x isr %02x imr %02x  TR %04x LDTR %04x\n",
+        cr0,cr3,cpl,v86,a20,picIrr[1],picIsr[1],picImr[1],trS,ldtS);
+    printf("EAX %08x EBX %08x ECX %08x EDX %08x ESP %08x EBP %08x ESI %08x EDI %08x EIP %08x CS base %08x\n",
+        rg[0],rg[3],rg[1],rg[2],rg[4],rg[5],rg[6],rg[7],ip,sb[1]);
+#endif
+#ifndef CPU386
     printf("MSW %04x CPL %d  A20 %d  PIC2 irr %02x isr %02x imr %02x  TR %04x LDTR %04x\n",
         msw,cpl,a20,picIrr[1],picIsr[1],picImr[1],trS,ldtS);
+#endif
     printf("FPU cw %04x sw %04x tags %04x  st0 %g st1 %g\n",fcw,FpSw(),FpTag(),fr[ftop],fr[(ftop+1)&7]);
 #endif
 }
@@ -1540,6 +1578,22 @@ int main(int argc, pchar* argv)
                 }
                 SetCpu(mhz);
             }
+#ifdef CPU386
+            if(a[1]=='3')
+            {
+                // -386 [MHz]
+                int mhz3=16;
+                if(i+1<argc)
+                {
+                    if(argv[i+1][0]>='1'&&argv[i+1][0]<='9')
+                    {
+                        mhz3=NumArg(argv[i+1]);
+                        i++;
+                    }
+                }
+                SetCpu(mhz3);
+            }
+#endif
             if(a[1]=='c')vgaOn=0;
             if(a[1]=='v')vgaOn=1;
             if(a[1]=='f')turbo=1;
@@ -1570,6 +1624,9 @@ int main(int argc, pchar* argv)
     FpuInitTables();
     // GLaBIOS learns of the coprocessor from the XT's switch SW1-2
     if(fpuOn!=0)ppiSwLow=ppiSwLow|2;
+#ifdef CPU386
+    cpu387=fpuOn;
+#endif
 #endif
 #ifdef __JS__
     cgaYs=2;

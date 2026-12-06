@@ -86,14 +86,14 @@ void SetVector(int n, int seg, int off)
 // the PC's memory at seg:off, as the CPU sees it
 int GuestB(int seg, int off)
 {
-    int a=((seg<<4)+(off&65535))&1048575;
+    int a=LIN((seg<<4)+(off&65535),0);
     if((a>>17)==5)return VgaRead(a);
     return mem[a];
 }
 
 void GuestSetB(int seg, int off, int v)
 {
-    int a=((seg<<4)+(off&65535))&1048575;
+    int a=LIN((seg<<4)+(off&65535),1);
     WR(a,v&255)
 }
 
