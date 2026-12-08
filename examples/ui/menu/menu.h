@@ -1,4 +1,22 @@
-//#include "graphics.h"
+// menu.h - a menu bar with drop-down menus, nested to any depth
+//
+//   menu.Create()
+//   .P("File")                      // a menu on the bar
+//       .M("New","file_new")        // an item: its name and command
+//       .S("Recent")                // a submenu: the items up to E() go in it
+//           .M("a.txt","recent").Arg(1)
+//           .S("Older")             // submenus nest to any depth
+//               .M("b.txt","recent").Arg(2)
+//           .E()
+//       .E()
+//       .M("Exit","exit").C(callback)
+//   ;
+//
+// A chosen item calls cmdHandler(cmd, arg), then its own callback (C).
+// Mouse: a click on the bar opens a menu; pointing at a submenu opens it.
+// Keys: Alt opens the bar; Left and Right move along the bar, or into and
+// out of a submenu; Up and Down move in the open menu; Enter chooses (or
+// opens a submenu); Esc closes the last menu opened.
 
 int Strlen(char* s)
 {
@@ -15,19 +33,26 @@ int Strlen(char* s)
 struct SMenuItem;
 typedef int(*TMenuItemCallback)(SMenuItem& item);
 
+// items in a menu, all menus together; nesting is limited only by this
+#define MENU_MAX 256
+
 struct SMenuItem
 {
-	int parent;
+	int parent; // the menu it is in (-1: on the bar)
 	char* name;
 	char* cmd;
 	int cmdArg;
-	// calculated values
-	int smW; // submenu width
-	int smH; // submenu heigth
-	int x;
-	int y;
-	int w; // width
 	TMenuItemCallback cb;
+	// calculated values
+	int kids;   // items in its submenu (0: a plain item)
+	int smW;    // submenu width
+	int smH;    // submenu height (items)
+	int sx;     // where its submenu opens
+	int sy;
+	int x;      // where it is drawn
+	int y;
+	int w;      // its text's width
+	int row;    // rows placed so far in its submenu (layout)
 };
 
 int Max(int x, int y){return x>y?x:y;}
@@ -49,17 +74,14 @@ typedef int(*TMenuCommand)(char* command, int arg);
 
 int MenuCommand(char* command, int arg);
 
-struct Pnt
-{
-	int x;
-	int y;
-};
-
 struct SMenu
 {
 	int misize;
 	int curPar;
-	SMenuItem mi[64];
+	SMenuItem mi[MENU_MAX];
+
+	// ------------------------------------------------ building
+
 	SMenu& Create()
 	{
 		misize=0;
@@ -71,13 +93,46 @@ struct SMenu
 		index=misize-1;
 		return *this;
 	}
+	SMenu& Add(char* name, char* cmd, int parent)
+	{
+		if(misize>=MENU_MAX)
+		{
+			printf("menu.h: more than %i items\n", MENU_MAX);
+			return *this;
+		}
+		mi[misize].name=name;
+		mi[misize].cmd=cmd;
+		mi[misize].cmdArg=0;
+		mi[misize].parent=parent;
+		mi[misize].cb=0;
+		misize++;
+		return *this;
+	}
+	// a menu on the bar; the items after it go in it
 	SMenu& P(char *name)
 	{
-		mi[misize].name=name;
-		mi[misize].parent=-1;
-		mi[misize].cb=0;
-		curPar=misize;
-		misize++;
+		Add(name,"",-1);
+		curPar=misize-1;
+		return *this;
+	}
+	// an item of the current menu
+	SMenu& M(char *name, char* cmd)
+	{
+		if(curPar==-1)P("???");
+		return Add(name,cmd,curPar);
+	}
+	// a submenu in the current menu; the items up to E() go in it
+	SMenu& S(char *name)
+	{
+		if(curPar==-1)return P(name);
+		Add(name,"",curPar);
+		curPar=misize-1;
+		return *this;
+	}
+	// ends the submenu S started: back to the menu it is in
+	SMenu& E()
+	{
+		if(curPar!=-1)curPar=mi[curPar].parent;
 		return *this;
 	}
 	SMenu& Arg(int arg)
@@ -86,27 +141,22 @@ struct SMenu
 			mi[misize-1].cmdArg=arg;
 		return *this;
 	}
-	SMenu& M(char *name, char* cmd)
-	{
-		if(curPar==-1)P("???");
-		mi[misize].name=name;
-		mi[misize].parent=curPar;
-		mi[misize].cmd=cmd;
-		mi[misize].cb=0;
-		misize++;
-		return *this;
-	}
 	SMenu& C(TMenuItemCallback icb)
 	{
-		mi[misize-1].cb=icb;
+		if(misize>0)
+			mi[misize-1].cb=icb;
 		return *this;
 	}
+
+	// ------------------------------------------------ state
 
 	TMenuCommand cmdHandler;
 	int mh;
 	bool menuOpen;
-	int menuSelected;
-	int menuHover;
+	int menuSelected;     // the bar's open menu
+	int menuHover;        // the item pointed at or chosen by the keys
+	int sub[MENU_MAX];    // the submenus open below it, in order
+	int subN;
 	int bg;
 	void Init()
 	{
@@ -114,286 +164,361 @@ struct SMenu
 		menuOpen=false;
 		menuSelected=-1;
 		menuHover=-1;
+		subN=0;
 		bg=0xfff0f8ff;
+		cmdHandler=0;
+		Create();
 	}
 
-	int MenuUpdate()
+	// the menu open at level k: 0 the bar's, then the submenus
+	int Level(int k)
+	{
+		if(k==0)return menuSelected;
+		return sub[k-1];
+	}
+
+	void CloseAll()
+	{
+		menuOpen=false;
+		menuSelected=-1;
+		menuHover=-1;
+		subN=0;
+	}
+
+	// ------------------------------------------------ layout
+
+	// sizes and places of every item and submenu, for a bar at x0, y0 of
+	// width bw; a submenu opens to the right of its item, or to the left
+	// when there is no room
+	int MenuUpdate(int x0, int y0, int bw)
 	{
 		for(int i=0;i<misize;i++)
 		{
+			mi[i].w=Strlen(mi[i].name)*6;
+			mi[i].kids=0;
 			mi[i].smW=0;
 			mi[i].smH=0;
+			mi[i].row=0;
 		}
-
-		int x=0;
 		for(int i=0;i<misize;i++)
 		{
-			mi[i].w=Strlen(mi[i].name)*6;
-
-			if(mi[i].parent==-1)
+			if(mi[i].parent!=-1)
+				mi[mi[i].parent].kids++;
+		}
+		for(int i=0;i<misize;i++)
+		{
+			int p=mi[i].parent;
+			if(p!=-1)
 			{
-				mi[i].x=x;
-				mi[i].y=0;
-				x+=mi[i].w+10;
+				int iw=mi[i].w+10;
+				if(mi[i].kids>0)iw+=14;   // room for the arrow
+				mi[p].smW=Max(mi[p].smW,iw);
+				mi[p].smH++;
+			}
+		}
+		// an item comes after the menu it is in
+		int bx=x0;
+		for(int i=0;i<misize;i++)
+		{
+			int p=mi[i].parent;
+			if(p==-1)
+			{
+				mi[i].x=bx;
+				mi[i].y=y0;
+				bx+=mi[i].w+10;
+				mi[i].sx=mi[i].x;
+				mi[i].sy=y0+mh;
+				if(mi[i].sx+mi[i].smW>x0+bw)mi[i].sx=x0+bw-mi[i].smW;
 			}
 			else
 			{
-				mi[mi[i].parent].smW=Max(mi[mi[i].parent].smW,mi[i].w+10);
-				mi[mi[i].parent].smH++;
+				mi[i].x=mi[p].sx;
+				mi[i].y=mi[p].sy+mi[p].row*mh;
+				mi[p].row++;
+				mi[i].sx=mi[i].x+mi[p].smW;
+				mi[i].sy=mi[i].y;
+				if(mi[i].sx+mi[i].smW>x0+bw)mi[i].sx=mi[i].x-mi[i].smW;
 			}
+			if(mi[i].sx<x0)mi[i].sx=x0;
 		}
 		return 0;
 	}
 
+	// ------------------------------------------------ drawing
+
+	// menu p's items; open: its item whose submenu is open (-1: none)
+	void DrawPopup(Graph& g, int p, int open)
+	{
+		if(mi[p].kids==0)
+			return;
+		int px=mi[p].sx;
+		int py=mi[p].sy;
+		int pw=mi[p].smW;
+		int ph=mi[p].smH*mh;
+		g.fillrect(px,py,pw,ph,bg);
+		g.fillrect(px,py+ph,pw,1,0x60000000);
+		g.fillrect(px+pw,py,1,ph+1,0x60000000);
+		for(int j=0;j<misize;j++)
+		{
+			if(mi[j].parent==p)
+			{
+				int tc=0xff000000;
+				if((menuHover==j)||(open==j))
+				{
+					g.fillrect(px,mi[j].y,pw,mh,0xff2080ff);
+					tc=0xffffffff;
+				}
+				stext(mi[j].name,px+5,mi[j].y+1,tc);
+				if(mi[j].kids>0)
+					stext(">",px+pw-10,mi[j].y+1,tc);
+			}
+		}
+	}
+
 	void MenuDraw(Graph& g, int x0, int y0, int w, int h)
 	{
-
-		MenuUpdate();
+		MenuUpdate(x0,y0,w);
 
 		g.lineH(x0,y0+mh+0,w,0x60000000);
 		g.lineH(x0,y0+mh+1,w,0x40000000);
 		g.lineH(x0,y0+mh+2,w,0x20000000);
 
-		if(menuOpen)
+		if(menuOpen&&(menuSelected!=-1))
 		{
-			int ms=menuSelected;
-			if(ms!=-1)
+			for(int k=0;k<=subN;k++)
 			{
-				int smw=mi[ms].smW;
-				int mx0=x0+mi[ms].x;
-				int mx1=mx0+smw;
-
-				//OuterShadow0(r,mx0,y0+mh,mi[ms].smW-1, mi[ms].smH*mh-1,5,0.5);
-				g.fillrect(mx0,y0+mh,mi[ms].smW, mi[ms].smH*mh,bg);
-				//g.drawrect(mx0,y0+mh,mi[ms].smW, mi[ms].smH*mh,0xff808080);
-				int mp=0;
-				for(int j=0;j<misize;j++)
-				{
-					if(mi[j].parent==ms)
-					{
-						int ex=mx0+5;
-						int ey=y0+mh+mp*mh;
-						int tc=0xff000000;
-						if(menuHover==j)
-						{
-							g.fillrect(mx0, ey, smw, mh,0xff2080ff);
-							tc=0xffffffff;
-						}
-
-						stext(mi[j].name,ex, ey+1,0xff000000);
-						mp++;
-					}
-				}
+				int open=-1;
+				if(k<subN)open=sub[k];
+				DrawPopup(g,Level(k),open);
 			}
 		}
 
 		g.fillrect(x0,y0,w,mh,bg);
-		//r.drawrectO(x0,y0,w,mh,0xff808080);
 
 		for(int i=0;i<misize;i++)
 		{
 			if(mi[i].parent==-1)
 			{
-				int mx0=x0+mi[i].x;
-				int mx1=mx0+mi[i].w+10;
-
 				int tc=0xff000000;
-				if(
-					(menuHover==i)||
-					(menuSelected==i)
-				)
+				if((menuHover==i)||(menuSelected==i))
 				{
-					g.fillrect(mx0, y0, mx1-mx0, mh,0xff2080ff);
+					g.fillrect(mi[i].x, y0, mi[i].w+10, mh,0xff2080ff);
 					tc=0xffffffff;
 				}
-				//char sss[64];snprintf(sss,64,"%i",y0);stext(sss,100,100,0xffffffff);
-				stext(mi[i].name, mx0+5, y0+1,0xff000000);
+				stext(mi[i].name, mi[i].x+5, y0+1,tc);
 			}
 		}
 	}
-	
 
+	// ------------------------------------------------ choosing
+
+	void Activate(int j)
+	{
+		CloseAll();
+		if(cmdHandler)cmdHandler(mi[j].cmd,mi[j].cmdArg);
+		if(mi[j].cb)mi[j].cb(mi[j]);
+	}
+
+	// opens item j's submenu (j is in the deepest open menu) and points at
+	// its first item
+	void OpenSub(int j)
+	{
+		sub[subN]=j;
+		subN++;
+		menuHover=Step(j,-1,1);
+	}
+
+	// the next (dir 1) or previous (-1) item of menu p after item from (-1:
+	// the first or the last); -1 when p has none
+	int Step(int p, int from, int dir)
+	{
+		int i=from;
+		for(int n=0;n<misize;n++)
+		{
+			if(i==-1)
+			{
+				if(dir>0)i=0; else i=misize-1;
+			}
+			else
+			{
+				i+=dir;
+				if(i>=misize)i=0;
+				if(i<0)i=misize-1;
+			}
+			if(mi[i].parent==p)
+				return i;
+		}
+		return -1;
+	}
+
+	// the bar's next or previous menu, opened
+	void StepBar(int dir)
+	{
+		int n=Step(-1,menuSelected,dir);
+		if(n!=-1)menuSelected=n;
+		subN=0;
+		menuHover=-1;
+	}
+
+	// the item of menu p at (x, y), or -1
+	int RowAt(int p, int x, int y)
+	{
+		if(mi[p].kids==0)
+			return -1;
+		for(int j=0;j<misize;j++)
+		{
+			if(mi[j].parent==p)
+			{
+				if((x>=mi[j].x)&&(x<mi[j].x+mi[p].smW)&&(y>=mi[j].y)&&(y<mi[j].y+mh))
+					return j;
+			}
+		}
+		return -1;
+	}
+
+	// keys while the bar is in use; 1 when the key was the menu's
+	int MenuKey(int k)
+	{
+		if((k==3002)||(k==3003))
+		{
+			// Alt
+			if(menuOpen)
+				CloseAll();
+			else
+			{
+				menuOpen=true;
+				menuSelected=Step(-1,-1,1);
+				menuHover=-1;
+				subN=0;
+			}
+			return 1;
+		}
+		if(!menuOpen)
+			return 0;
+		if(menuSelected==-1)
+			menuSelected=Step(-1,-1,1);
+		// the menu the keys move in: the one with the item pointed at (the
+		// submenus below it close), else the deepest open one
+		int k0=subN;
+		if((menuHover!=-1)&&(mi[menuHover].parent!=-1))
+		{
+			for(int k=0;k<=subN;k++)
+			{
+				if(Level(k)==mi[menuHover].parent)
+					k0=k;
+			}
+		}
+		if(k==1000)
+		{
+			// Esc: the last menu opened closes
+			if(subN>0)
+			{
+				subN--;
+				menuHover=sub[subN];
+			}
+			else
+				CloseAll();
+			return 1;
+		}
+		if(k==4003)
+		{
+			// Right: into a submenu, else the bar's next menu
+			if((menuHover!=-1)&&(mi[menuHover].parent!=-1)&&(mi[menuHover].kids>0))
+			{
+				subN=k0;
+				OpenSub(menuHover);
+			}
+			else
+				StepBar(1);
+			return 1;
+		}
+		if(k==4002)
+		{
+			// Left: out of a submenu, else the bar's previous menu
+			if(k0>0)
+			{
+				subN=k0-1;
+				menuHover=sub[subN];
+			}
+			else
+				StepBar(-1);
+			return 1;
+		}
+		if((k==4000)||(k==4001))
+		{
+			// Up, Down
+			subN=k0;
+			int p=Level(subN);
+			int from=menuHover;
+			if((from!=-1)&&(mi[from].parent!=p))from=-1;
+			int dir=1;
+			if(k==4000)dir=-1;
+			int n=Step(p,from,dir);
+			if(n!=-1)menuHover=n;
+			return 1;
+		}
+		if((k==4013)||(k==5013))
+		{
+			// Enter: a submenu opens, an item is chosen
+			if((menuHover!=-1)&&(mi[menuHover].parent!=-1))
+			{
+				if(mi[menuHover].kids>0)
+				{
+					subN=k0;
+					OpenSub(menuHover);
+				}
+				else
+					Activate(menuHover);
+			}
+			else
+				CloseAll();
+			return 1;
+		}
+		// other keys don't reach the program while a menu is open
+		return 1;
+	}
 
 	int MenuHandleEvent(int x0, int y0, int w, int h, SScincEvent& ev)
 	{
-		MenuUpdate();
+		MenuUpdate(x0,y0,w);
 
-		if(((ev.type&0xffff0000)>>16)=='KB')
-		{
-			if((ev.type&0xffff)=='DN')
-			{
-				if((ev.x==3002)||(ev.x==3003))
-				{
-					menuOpen=!menuOpen;
-					if(menuOpen)
-					{
-						menuSelected=0;
-						menuHover=-1;
-					}
-					else
-					{
-						menuSelected=-1;
-						menuHover=-1;
-					}
-					return 1;
-				}
-				if(!menuOpen)
-				{
-					return 0;
-				}
-				if(ev.x==1000)
-				{
-					menuOpen=false;
-					menuSelected=-1;
-					menuHover=-1;
-				}
-				if(ev.x==4003)
-				{
-					if(menuOpen)
-					{
-						int oldParent=mi[menuSelected].parent;
-						while(1)
-						{
-							menuSelected++;
-							if(menuSelected>misize-1)
-								menuSelected=0;
-							if(mi[menuSelected].parent==oldParent)
-								break;
-						}
-						menuHover=-1;
-					}
-				}
-				if(ev.x==4002)
-				{
-					if(menuOpen)
-					{
-						if(menuSelected==-1)
-							menuSelected=0;
-						int oldParent=mi[menuSelected].parent;
-						while(1)
-						{
-							menuSelected--;
-							if(menuSelected<0)
-								menuSelected=misize-1;
-							if(mi[menuSelected].parent==oldParent)
-								break;
-						}
-						menuHover=-1;
-					}
-				}
-				if(ev.x==4000)
-				{
-					if(menuOpen)
-					{
-						int oldParent;
-						if(menuHover==-1)
-						{
-							oldParent=menuSelected;
-							menuHover=0;
-						}
-						else
-						{
-							oldParent=mi[menuHover].parent;
-							menuHover--;
-						}
-						while(1)
-						{
-							if(menuHover<0)
-								menuHover=misize-1;
-							if(mi[menuHover].parent==oldParent)
-								break;
-							menuHover--;
-						}
-					}
-				}
-				if(ev.x==4001)
-				{
-					if(menuOpen)
-					{
-						int oldParent;
-						if(menuHover==-1)
-						{
-							oldParent=menuSelected;
-							menuHover=0;
-						}
-						else
-						{
-							oldParent=mi[menuHover].parent;
-							menuHover++;
-						}
-						int cnt=0;
-						while(1)
-						{
-							if(menuHover>misize-1)
-								menuHover=0;
-							if(mi[menuHover].parent==oldParent)
-								break;
-							menuHover++;
-							cnt++;
-							if(cnt>=misize)
-								break;
-						}
-					}
-				}
-				if((ev.x==4013)||(ev.x==5013))
-				{
-					if(menuOpen)
-					{
-						if(menuHover!=-1)
-						{
-							if(cmdHandler)cmdHandler(mi[menuHover].cmd,mi[menuHover].cmdArg);
-							if(mi[menuHover].cb)
-							{
-								printf(" Pointer %i\n", mi[menuHover].cb);
-								mi[menuHover].cb(mi[menuHover]);
-							}
-							//MenuCommand(mi[menuHover].cmd,mi[menuHover].cmdArg);
-							//printf(" Hit menu %i\n", menuHover);
-						}
-						menuOpen=false;
-						menuSelected=-1;
-						menuHover=-1;
-					}
-				}
-			}
-		}
+		if(ev.type=='KBDN')
+			return MenuKey(ev.x);
 
-		//printf("Event %c%c%c%c\n",(ev.type&0xff000000)>>24,(ev.type&0xff0000)>>16,(ev.type&0xff00)>>8,(ev.type&0xff));
-		//printf("(ev.type>>24)&0xff=%c\n",(ev.type>>24)&0xff);
 		if(((ev.type>>24)&0xff)!='M')
-		{
 			return 0;
-		}
-		Pnt me;
-		me.x=ev.x;
-		me.y=ev.y;
-
-		char* cmd="";
-		int cmdArg=0;
+		int mx=ev.x;
+		int my=ev.y;
+		bool down=((ev.type&0xffffff)=='LDN');
+		bool up=((ev.type&0xffffff)=='LUP');
 
 		if(!menuOpen)
 		{
 			menuSelected=-1;
+			subN=0;
 		}
 
 		bool clickOnMenu=false;
+		int chosen=-1;
 
+		// the bar
 		menuHover=-1;
 		for(int i=0;i<misize;i++)
 		{
 			if(mi[i].parent==-1)
 			{
-				int mx0=x0+mi[i].x;
-				int mx1=mx0+mi[i].w+10;
-
-				if(checkrect(mx0,y0,mx1-mx0,mh,me.x,me.y))
+				if(checkrect(mi[i].x,y0,mi[i].w+10,mh,mx,my))
 				{
 					menuHover=i;
-					if(menuOpen)
+					if(menuOpen&&(menuSelected!=i))
+					{
 						menuSelected=i;
-					if((ev.type&0xffffff)=='LDN')
+						subN=0;
+					}
+					if(down)
 					{
 						menuOpen=!menuOpen;
+						subN=0;
 						if(menuOpen)
 							menuSelected=i;
 						else
@@ -404,63 +529,48 @@ struct SMenu
 			}
 		}
 
-		if(menuOpen)
+		// the open menus, the deepest first: pointing at an item closes the
+		// submenus below its menu, and opens its own
+		if(menuOpen&&(menuSelected!=-1)&&(menuHover==-1))
 		{
-			int ms=menuSelected;
-			if(ms!=-1)
+			for(int k=subN;k>=0;k--)
 			{
-				int smw=+mi[ms].smW;
-				int mx0=x0+mi[ms].x;
-				int mx1=mx0+smw;
-
-				int j=0;
-				int mp=0;
-				for(int j=0;j<misize;j++)
+				int j=RowAt(Level(k),mx,my);
+				if(j!=-1)
 				{
-					if(mi[j].parent==ms)
+					menuHover=j;
+					subN=k;
+					if(mi[j].kids>0)
 					{
-						int ex=mx0+5;
-						int ey=y0+mh+mp*mh;
-						if((me.x>mx0)&&(me.x<mx1)&&(me.y>=ey)&&(me.y<(ey+mh)))
-						{
-							menuHover=j;
-							if(((ev.type&0xffffff)=='LDN')||((ev.type&0xffffff)=='LUP'))
-							{
-								cmd=mi[j].cmd;
-								cmdArg=mi[j].cmdArg;
-								clickOnMenu=true;
-								menuOpen=false;
-							}
-						}
-						mp++;
+						sub[subN]=j;
+						subN++;
+						if(down||up)
+							clickOnMenu=true;
 					}
+					else if(down||up)
+					{
+						chosen=j;
+						clickOnMenu=true;
+					}
+					break;
 				}
 			}
 		}
 
 		if(((ev.type&0xffff)=='DN')&&(!clickOnMenu))
-		{
-			menuOpen=false;
-		}
+			CloseAll();
 
-		if((menuHover!=-1)&&(clickOnMenu))//if(cmd)
+		if(chosen!=-1)
 		{
-			if(cmdHandler)cmdHandler(cmd,cmdArg);
-			if(mi[menuHover].cb)mi[menuHover].cb(mi[menuHover]);			
-			//MenuCommand(cmd,cmdArg);
+			Activate(chosen);
 			return 1;
 		}
 
-		if(clickOnMenu)
-			printf(" Click menu %i\n", menuHover);
-
-		if(clickOnMenu||(((ev.type&0xffff)=='DN')&&(me.y<mh)))
+		if(clickOnMenu||(((ev.type&0xffff)=='DN')&&(my<y0+mh)))
 			return 1;
 
 		if(menuHover!=-1)
 			return 1;
 		return 0;
 	}
-
-
 };
