@@ -36,13 +36,11 @@ Name|example|meaning
 
 `double` is accepted and is the same as `float`. There are no `long`, `short` or `unsigned` types.
 
-Arrays with compile time known sizes (a literal or a macro; `const int` cannot be used as a size), structs, classes, pointers and references can be used to extend types. Struct can contain arrays or other structs, array can contain structs.
+Arrays with compile time known sizes (a literal or a macro; `const int` cannot be used as a size), also multidimensional (`int m[2][3]`), structs, classes, pointers and references can be used to extend types. Struct can contain arrays or other structs, array can contain structs.
 
 Non capturing lambdas are supported, however not in all contexts: it is possible to init or assign variable or class member with compatible pointer to function type, passing lambda as an argument to a function also possible.
 
-Major type conversions between base types are supported, however, they can cause extra operations and sometimes buggy or missing. It is known issue and author works on fixes and improvements. For example, `float += int` fails (write `y += 36.0`), and a `char` array element read directly in a boolean context (`if (s[i])`) is always true (compare with `!= 0`).
-
-Conditional operator `?:` with a function call in either branch silently ends the program, use `if` instead.
+Conversions between `int`, `char` and `float` are implicit, as in C: in assignments and compound assignments (`f += i`, `i += f`, `c += 1`), arguments (`F('d')` for a `char` parameter), return values (`return s[i];` from an `int` function) and conditions (`if (s[i])`, `!c`). A literal `0` can be passed for a pointer parameter, and a function name stands for its address (`Fn f = Sq;`). A `char` is signed, as in g++ on x86: `char c = 200;` reads as -56. Use `char` for text and `unsigned char` for bytes (0..255); `signed char` is the same as `char`. Other `unsigned` types are not supported yet. `++` and `--` work on a `char` too.
 
 `struct`, `class` correspond to their C++ analogs. For now, there are some limitations:
 * no bit fields
@@ -53,17 +51,16 @@ Conditional operator `?:` with a function call in either branch silently ends th
 
 Function member can be declared as `static` and then called with namespace resolution operator `::`.
 
-Variable declarations support only one variable at a time: `int a; int b;` is OK, `int a,b;` will cause an error.
+A declaration can name several variables or fields: `int a=1, b, *p=&a, m[3];`. As in C, `*`, `&` and array sizes belong to each name, so in `int* p, n;` only `p` is a pointer. Initializers run left to right and can use the names before them: `int u=10, v=u*2;`.
 
 Local variable declarations support initialization, arrays can be initialized with initialization lists: `int x[3]={1,2,3};`, missing items are implicitly 0. Be aware of the fact, that list is stored in constant segment and event empty list will occupy space, for example, `int x[4]={};` will be compiled into 4*sizeof(int) zero bytes.
 
-Unlike C++, global variables without initializer are not zeroed: VM memory is filled with `0x12` at start (small programs may get zeros by chance). Clear them in code before use.
+Global variables without initializer are zeroed, as in C++. Local variables are not: the stack is filled with `0x12` at start, so an uninitialised local `int` reads as `0x12121212`.
 
 Pointer and references are supported, with some (reasonable, from author's sight) limitations:
- * their usage in type and variable declarations is limited to one at a time, i.e. `int * ptrx;` is OK, `int ** ptrptrx;` is not. Need pointer to pointer? Declare intermediate type.
+ * any number of `*` and one `&` can be used in declarations, parameters, `typedef` and `sizeof`: `int** pp;`, `int main(int argc, char** argv)`, `void Set(int*& r)`, `typedef int Row[3];`. Declarators in parentheses are not supported: for a pointer to an array use a typedef (`Row* p;`); function pointers have their own syntax (see lambdas).
  * no pointer arithmetic (`p + 1`), index a pointer instead (`p[1]`).
  * a cast `malloc` result cannot be assigned directly to an array element indexed by a variable (`a[i]=(int*)malloc(n);` fails), assign it to a local pointer first.
- * multiple star is not supported, including implicit reference. Only one at a time. Need more? Use temporary variable. This is because one star pointer dereference is supported at the byte code level and adding additional indirection would bring significant complications. However, this feature may be implemented later.
 
 
 ## Preprocessor
