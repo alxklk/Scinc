@@ -38,6 +38,26 @@ Reports:
 - [`report_js_steps.md`](report_js_steps.md) (2026-12-05): three of those
   fixes made in the JS backend (one JS function per Scinc function, direct
   calls, stack words as JS locals), with the checks and times after each.
+- [`report_vm_dispatch.md`](report_vm_dispatch.md) (2026-12-05):
+  computed-goto dispatch (`USE_DISPATCH`) made the default in the builds.
+- [`report_unused_values.md`](report_unused_values.md) (2026-12-06): the
+  compiler no longer copies out values nobody reads (`i++;`, `s+=x;`).
+- [`report_cond_jump.md`](report_cond_jump.md) (2026-12-06): a comparison
+  that ends a condition becomes the jump (`LS` + `JMPZ` → `JGE`), and both
+  peephole steps measured against the build before them.
+- [`report_loop_end_test.md`](report_loop_end_test.md) (2026-12-06): loops
+  testing their condition at the end, tried and rolled back; the three
+  peephole steps against each other, with code sizes.
+- [`report_const_operands.md`](report_const_operands.md) (2026-12-06):
+  which instructions read constants from the literal pool, and how often;
+  then the fifteen instructions with the constant inside: VM 1.045×.
+- [`report_native.md`](report_native.md) (2026-12-06): `-native`, VM code
+  translated to C and compiled by libtcc (1.53×, 1.90× on long programs) or
+  gcc (2.08× on long programs). Stack words as C locals (2026-12-07): libtcc 2.19×, gcc 2.23× on
+  long programs (raw times in `report_native_locals.json`).
+- [`report_overview.md`](report_overview.md) (2026-12-07): the VM, JS,
+  libtcc, gcc and g++ on the same programs (libtcc 2.4×, g++ 12× the VM on
+  long programs), and the problems known at that date.
 
 ## Programs
 

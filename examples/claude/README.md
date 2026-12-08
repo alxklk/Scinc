@@ -128,7 +128,15 @@ Programs to time the VM and the JS backend (micro-benchmarks,
 - keeping the VM state in local variables, and switch against
   computed-goto dispatch;
 - where the JS backend can be made faster;
-- the JS backend changes made from that, step by step.
+- the JS backend changes made from that, step by step;
+- computed-goto dispatch made the default in the builds;
+- unused values (`i++;`, `s+=x;`) no longer copied out by the compiler;
+- a comparison ending a condition compiled as the jump itself, and both
+  peephole steps against the build before them;
+- loops testing their condition at the end (tried and rolled back), and
+  the three peephole steps against each other;
+- which instructions read constants from the literal pool, and how often.
+- the VM, JS, libtcc, gcc and g++ compared, with the known problems.
 
 ## checkers/ — checkers against the computer (intrinsic `graphics.h` + `../../ws.h`)
 
