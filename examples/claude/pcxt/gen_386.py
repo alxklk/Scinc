@@ -3846,9 +3846,11 @@ op(0xC9, 'a=rg[5]&smask; v=%s; CHKB %s rg[4]=(rg[4]&~smask)|((a+%s)&smask); cT+=
    'a=rg[5]&smask; v=Rd32(2,a); CHKB rg[5]=v; rg[4]=(rg[4]&~smask)|((a+4)&smask); cT+=4; ')
 op(0xCA, 'FW(n) FarRet(n); ')
 op(0xCB, 'FarRet(0); ')
-op(0xCC, 'SoftInt(3,ip); cT+=33; ')
-op(0xCD, 'FB(n) SoftInt(n,ip); cT+=37; ')
-op(0xCE, 'if((fl&OF)!=0){ Interrupt(4,-1,1,ip); cT+=35; } cT+=3; ')
+# INT3, INT n, INTO, INT1: the handler starts with TF clear and no single
+# step trap is taken in it (the trap resumes with the IRET)
+op(0xCC, 'SoftInt(3,ip); slow=0; cT+=33; ')
+op(0xCD, 'FB(n) SoftInt(n,ip); slow=0; cT+=37; ')
+op(0xCE, 'if((fl&OF)!=0){ Interrupt(4,-1,1,ip); slow=0; cT+=35; } cT+=3; ')
 op(0xCF, 'Iret(); ')
 op(0xD4, 'FB(a) if(Bcd(0xD4,a)!=0){ faultN=0; break; } ')
 op(0xD5, 'FB(a) Bcd(0xD5,a); ')
@@ -3879,7 +3881,7 @@ op(0xED, 'a=rg[2]&65535; if(IoChk(a,2)!=0)break; SET16(0,PortRd(a,2)) cT+=13; ',
 op(0xEE, 'a=rg[2]&65535; if(IoChk(a,1)!=0)break; CpuOut(a,rg[0]); cT+=11; ')
 op(0xEF, 'a=rg[2]&65535; if(IoChk(a,2)!=0)break; PortWr(a,rg[0],2); cT+=11; ',
    'a=rg[2]&65535; if(IoChk(a,4)!=0)break; PortWr(a,rg[0],4); cT+=11; ')
-op(0xF1, 'Interrupt(1,-1,0,ip); cT+=33; ')
+op(0xF1, 'Interrupt(1,-1,0,ip); slow=0; cT+=33; ')
 op(0xF4, 'if((pe!=0)&(cpl!=0)){ faultN=13; faultE=0; break; } halted=1; cT+=5; ')
 op(0xF5, 'fl=fl^CF; cT+=2; ')
 

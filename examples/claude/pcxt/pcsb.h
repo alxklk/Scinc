@@ -343,6 +343,7 @@ void SbBlockEnd()
     }
     xOn=0;
     if(xAuto!=0)xAuto=0;
+    sbHigh=0;           // a high speed single cycle block (91h, 99h) leaves the mode
 }
 
 // the transfer up to time t

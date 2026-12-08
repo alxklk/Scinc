@@ -20,5 +20,9 @@ PLAYWAV, and DOSMid 0.9.7 (Mateusz Viste, 2-clause BSD, from the FreeDOS
 1.3 repository; its licence is in `DOSMID\DOSMID.TXT` on the disk). See
 "The music disk" in `../README.md`.
 
+`demos.img` (not in the repository) is a 32M hard disk of classic demos
+for the 386, freeware from the scene.org archive, that `../mkdemos.sh`
+downloads and writes. See "The demo disk" in `../README.md`.
+
 Disks downloaded or dropped into the emulator are written here when you
 save them (F12, W).

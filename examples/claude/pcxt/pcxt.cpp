@@ -602,19 +602,42 @@ char* plainChars="1234567890-=[];'`\\,./";
 int charNeeded=0;           // a key went down without a code: use its CHAR
 int shiftHeld=0;
 int keyDown[128];           // the PC's keys held, by scan code
+int keyE0[128];             // held as a grey key (the AT's E0h before it)
 int charScan=0;             // the scan code a CHAR pressed (its key is held)
 
+// the AT's 101 key keyboard sends its grey keys (the arrows, Insert to Page
+// Down, the right Ctrl and Alt, the keypad's Enter and /) with E0h before
+// their codes: programs that read the keyboard themselves tell them apart
+// from the keypad's by it (the XT's 83 keys have none)
+int GreyKey(int k)
+{
+#ifdef PCAT
+    if(k>=4000&&k<=4007)return 1;
+    if(k==4011||k==4012||k==3001||k==3003||k==5013||k==5100)return 1;
+#endif
+    return 0;
+}
+
 // a key goes down or up on the PC's keyboard (a break only for a key down)
-void KeyMake(int sc)
+void KeyMakeE(int sc, int grey)
 {
     keyDown[sc]=1;
+    keyE0[sc]=grey;
+    if(grey!=0)KbdPush(0xE0);
     KbdPush(sc);
+}
+
+void KeyMake(int sc)
+{
+    KeyMakeE(sc,0);
 }
 
 void KeyBreak(int sc)
 {
     if(keyDown[sc]==0)return;
     keyDown[sc]=0;
+    if(keyE0[sc]!=0)KbdPush(0xE0);
+    keyE0[sc]=0;
     KbdPush(sc|128);
 }
 
@@ -1482,7 +1505,7 @@ void HandleEvents()
             if(s!=0)
             {
                 // held down: the host repeats the key (typematic)
-                KeyMake(s);
+                KeyMakeE(s,GreyKey(k));
             }
             else charNeeded=1;
         }
@@ -1799,7 +1822,11 @@ int main(int argc, pchar* argv)
     dskDirty[1]=0;
     dskChanged[0]=0;
     dskChanged[1]=0;
-    for(int i=0;i<128;i++)keyDown[i]=0;
+    for(int i=0;i<128;i++)
+    {
+        keyDown[i]=0;
+        keyE0[i]=0;
+    }
     if(dumpAt>0)
     {
         // test mode: no window; run, then print the screen and the CPU

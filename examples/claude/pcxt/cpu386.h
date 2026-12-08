@@ -3945,9 +3945,9 @@ void CpuRun(int tEnd)
             case 0x1C9: a=rg[5]&smask; v=Rd32(2,a); CHKB rg[5]=v; rg[4]=(rg[4]&~smask)|((a+4)&smask); cT+=4; break;
             case 0xCA: case 0x1CA: FW(n) FarRet(n); break;
             case 0xCB: case 0x1CB: FarRet(0); break;
-            case 0xCC: case 0x1CC: SoftInt(3,ip); cT+=33; break;
-            case 0xCD: case 0x1CD: FB(n) SoftInt(n,ip); cT+=37; break;
-            case 0xCE: case 0x1CE: if((fl&OF)!=0){ Interrupt(4,-1,1,ip); cT+=35; } cT+=3; break;
+            case 0xCC: case 0x1CC: SoftInt(3,ip); slow=0; cT+=33; break;
+            case 0xCD: case 0x1CD: FB(n) SoftInt(n,ip); slow=0; cT+=37; break;
+            case 0xCE: case 0x1CE: if((fl&OF)!=0){ Interrupt(4,-1,1,ip); slow=0; cT+=35; } cT+=3; break;
             case 0xCF: case 0x1CF: Iret(); break;
             case 0xD0: case 0x1D0: FB(m) k=(m>>3)&7; if(m>=192){ n=1;  v=Shift(k,8,GET8(m&7),n); SET8(m&7,v) cT+=3; } else { DecodeEA(m) n=1;  v=Rd8(eaSeg,eaOff); CHKB v=Shift(k,8,v,n); Wr8(eaSeg,eaOff,v); cT+=7; } break;
             case 0xD1: FB(m) k=(m>>3)&7; if(m>=192){ n=1;  v=Shift(k,16,(rg[m&7]&65535),n); SET16(m&7,v) cT+=3; } else { DecodeEA(m) n=1;  v=Rd16(eaSeg,eaOff); CHKB v=Shift(k,16,v,n); Wr16(eaSeg,eaOff,v); cT+=7; } break;
@@ -3991,7 +3991,7 @@ void CpuRun(int tEnd)
             case 0xEF: a=rg[2]&65535; if(IoChk(a,2)!=0)break; PortWr(a,rg[0],2); cT+=11; break;
             case 0x1EF: a=rg[2]&65535; if(IoChk(a,4)!=0)break; PortWr(a,rg[0],4); cT+=11; break;
             case 0xF0: case 0x1F0: lck=1; pfx=1; if(ULT(14,ip-cpuIP)){ faultN=13; faultE=0; pfx=0; } break;
-            case 0xF1: case 0x1F1: Interrupt(1,-1,0,ip); cT+=33; break;
+            case 0xF1: case 0x1F1: Interrupt(1,-1,0,ip); slow=0; cT+=33; break;
             case 0xF2: case 0x1F2: rep=0xF2; pfx=1; if(ULT(14,ip-cpuIP)){ faultN=13; faultE=0; pfx=0; } break;
             case 0xF3: case 0x1F3: rep=0xF3; pfx=1; if(ULT(14,ip-cpuIP)){ faultN=13; faultE=0; pfx=0; } break;
             case 0xF4: case 0x1F4: if((pe!=0)&(cpl!=0)){ faultN=13; faultE=0; break; } halted=1; cT+=5; break;

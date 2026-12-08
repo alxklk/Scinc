@@ -124,7 +124,11 @@ punctuation keys are where the US layout has them; a key the host doesn't
 name (on other layouts) types the character it gives, with Shift if the US
 layout needs it. The XT keyboard has F1 to F10; F11 and F12 are the
 emulator's. The arrows, Home, End, PgUp, PgDn, Ins and Del are the XT's
-keypad keys, and Num Lock switches them to digits.
+keypad keys, and Num Lock switches them to digits. The AT and the 386 have
+the AT's 101 key keyboard: those keys, the right Ctrl and Alt and the
+keypad's Enter and / come with E0h before their codes, as its grey keys do
+(programs that read the keyboard themselves, Crystal Dream 2's setup among
+them, take only those as arrows).
 
 ## What is emulated
 
@@ -288,7 +292,10 @@ by `gen_386.py`, a core of its own:
   default size bits, the 386's call, interrupt, trap and task gates (and
   the 286's), task switches with the 386 TSS (and the 286's), the I/O
   permission bitmap, CR0, CR2 and CR3, and exceptions with their error
-  codes, the double fault and shutdown.
+  codes, the double fault and shutdown. INT n, INT3, INTO and INT1 start
+  their handler with no single step trap (TF), which comes back with the
+  IRET: JEMMEX's ring 0 handlers rely on it when Panic steps through
+  itself.
 - **Paging**: two levels of 4K pages, the accessed and dirty bits, the
   user/supervisor and read/write checks (the supervisor writes to
   read-only pages, as on the 386), page faults with their error code and
@@ -355,7 +362,8 @@ BLASTER variable:
   the version, identification, test register and copyright (the 16)
   commands; direct output (10h); 8 bit DMA output and input, single cycle
   and auto-init, normal and high speed (14h, 1Ch, 90h, 91h, 24h, 2Ch, 98h,
-  99h), the time constant and the block size; the 16's commands (Bxh and
+  99h; high speed takes no commands until a reset, or the end of a single
+  cycle block), the time constant and the block size; the 16's commands (Bxh and
   Cxh: 8 and 16 bit, signed or not, mono or stereo, with the rates of 41h
   and 42h); silence (80h); pause, continue and the end of auto-init (D0h,
   D4h, D5h, D6h, D9h, DAh); the speaker (D1h, D3h, D8h); the interrupts by
@@ -432,6 +440,39 @@ writes the disk:
 
     music/mkmusic.sh                    # python3 with numpy, as, ld, curl, mtools, mkfs.fat
 
+## The demo disk
+
+`mkdemos.sh` makes `disks/demos.img`, a 32M hard disk for the 386 with
+FreeDOS and seven classic demos, freeware from the scene.org archive. They
+are downloaded when it runs, and the disk is not kept in the repository:
+
+    ./mkdemos.sh                        # curl, unzip, mtools, mkfs.fat, as, ld; the emulator for SYS
+    Scinc pcat386.cpp -hd disks/demos.img       # or native/build/pcat386
+
+| Type | The demo | Its setup |
+|---|---|---|
+| `MARS` | Mars, Tim Clarke 1993: the voxel landscape; the mouse (CuteMouse) flies | |
+| `SECOND` | Second Reality, Future Crew 1993, with its slowdown patch | Sound Blaster Pro; music only with EMS |
+| `UNREAL` | Unreal 1.1, Future Crew 1993 | Sound Blaster Pro (Left from the Ultrasound) |
+| `PANIC` | Panic, Future Crew 1992 | music only with EMS |
+| `CD2` | Crystal Dream 2, Triton 1993 | SoundBlaster, then Enter |
+| `HEARTQ` | Heartquake, Iguana 1994 | Select sound device: Stereo SoundBlaster 16 ASP |
+| `JUICE` | Juice, Psychic Link 1995 | Enter (it finds the 16) |
+
+FreeDOS's boot menu chooses the memory: 1 (the default) HIMEMX, XMS only;
+2 JEMMEX, XMS and EMS (in virtual 8086 mode), which Panic and Second
+Reality need for their Sound Blaster music, and under which Juice ("No low
+memory!") and Crystal Dream 2 (it refuses V86 mode) don't run. The disk's
+`AUTOEXEC.BAT` sets `BLASTER` for the 16 and starts CuteMouse;
+`DEMOS.TXT` lists the demos. HIMEMX, JEMMEX and CuteMouse come from the
+FreeDOS 1.3 repository (JEMMEX's licence is in `C:\DOS\JEMMLIC.TXT`); each
+demo's folder keeps its own text files.
+
+All seven run with their music on the 386 (natively at about 10 times
+real time). Heartquake's Plain SoundBlaster stops after its first 4
+seconds on the 16 (it plays on `-sb pro`): after DSP 4's DAh and 45h its
+interrupt handler starts no further block. That one is not solved.
+
 ## Native build
 
     native/build.sh                     # pcxt, pcat286 and pcat386 into native/build/
@@ -487,6 +528,7 @@ display or sound card.
 | `attests/` | the test programs (`pmtest.s`, `hdtest.s`, `pm386.s`, `mbr.s`, `fpuchk.s`, `gen_fputest.py`, `fpucmp.py`, `sbtest.s`, `sbcheck.py`, `mstest.s`) and `build.sh` |
 | `native/` | the native build: `build.sh` and what Scinc gives by itself |
 | `mkdisk.sh` | makes `disks/freedos.img` |
+| `mkdemos.sh` | makes `disks/demos.img` (the demos, downloaded) |
 | `music/` | makes `disks/music.img`: `gen_music.py`, `fmplay.s`, `playwav.s`, `mkmusic.sh`, and `musiccheck.py` for the tests |
 | `roms/glabios.rom` | GLaBIOS 0.4.2 (GPLv3), see `roms/README.md` |
 
