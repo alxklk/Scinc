@@ -10,7 +10,6 @@
 Graph g;
 
 #define HAT_PI 3.141592654
-#define TRACE_ENTER(name) {printf("enter %s\n",name);}
 
 #define GEOM_HAT 0
 #define GEOM_META 1
@@ -29,7 +28,10 @@ Graph g;
 #define HAT_POINTS 13
 #define MAX_META_POINTS 6
 #define MAX_CHILDREN 32
-#define BUILD_LEVEL 5
+// the levels of metatiles built: 1..MAX_LEVEL, chosen on the command line
+//   Scinc hat_tiling.cpp [level]      (default 3)
+#define MAX_LEVEL 5
+int buildLevel=3;
 
 float sw=G_SCREEN_WIDTH;
 float sh=G_SCREEN_HEIGHT;
@@ -92,8 +94,8 @@ struct SGeomLevel
 
 flt2 hat_outline[HAT_POINTS];
 SGeom hat_geoms[5];
-SMetaTileLevel meta_levels[BUILD_LEVEL+1];
-SGeomLevel geom_levels[BUILD_LEVEL+1];
+SMetaTileLevel meta_levels[MAX_LEVEL+1];
+SGeomLevel geom_levels[MAX_LEVEL+1];
 
 int hat_colors[5]=
 {
@@ -106,19 +108,16 @@ int hat_colors[5]=
 
 flt2 Pt(float x, float y)
 {
-	TRACE_ENTER("Pt");
 	return flt2::New(x,y);
 }
 
 flt2 HexPt(float x, float y)
 {
-	TRACE_ENTER("HexPt");
 	return flt2::New(x+0.5*y,hr3*y);
 }
 
 SAffine Affine(float a, float b, float c, float d, float e, float f)
 {
-	TRACE_ENTER("Affine");
 	SAffine t;
 	t.a=a;
 	t.b=b;
@@ -131,19 +130,16 @@ SAffine Affine(float a, float b, float c, float d, float e, float f)
 
 SAffine Ident()
 {
-	TRACE_ENTER("Ident");
 	return Affine(1,0,0,0,1,0);
 }
 
 SAffine Translate(float tx, float ty)
 {
-	TRACE_ENTER("Translate");
 	return Affine(1,0,tx,0,1,ty);
 }
 
 SAffine Rotate(float ang)
 {
-	TRACE_ENTER("Rotate");
 	float c=cos(ang);
 	float s=sin(ang);
 	return Affine(c,-s,0,s,c,0);
@@ -151,7 +147,6 @@ SAffine Rotate(float ang)
 
 SAffine Mul(SAffine A, SAffine B)
 {
-	TRACE_ENTER("Mul");
 	return Affine(
 		A.a*B.a + A.b*B.d,
 		A.a*B.b + A.b*B.e,
@@ -164,7 +159,6 @@ SAffine Mul(SAffine A, SAffine B)
 
 SAffine Inv(SAffine T)
 {
-	TRACE_ENTER("Inv");
 	float det=T.a*T.e-T.b*T.d;
 	return Affine(
 		T.e/det,
@@ -178,7 +172,6 @@ SAffine Inv(SAffine T)
 
 flt2 TransPt(SAffine M, flt2 P)
 {
-	TRACE_ENTER("TransPt");
 	return flt2::New(
 		M.a*P.x + M.b*P.y + M.c,
 		M.d*P.x + M.e*P.y + M.f
@@ -187,7 +180,6 @@ flt2 TransPt(SAffine M, flt2 P)
 
 flt2 RotateVec(flt2 v, float ang)
 {
-	TRACE_ENTER("RotateVec");
 	float c=cos(ang);
 	float s=sin(ang);
 	return flt2::New(c*v.x-s*v.y,s*v.x+c*v.y);
@@ -195,7 +187,6 @@ flt2 RotateVec(flt2 v, float ang)
 
 SAffine MatchSeg(flt2 p, flt2 q)
 {
-	TRACE_ENTER("MatchSeg");
 	return Affine(
 		q.x-p.x,
 		p.y-q.y,
@@ -208,19 +199,16 @@ SAffine MatchSeg(flt2 p, flt2 q)
 
 SAffine MatchTwo(flt2 p1, flt2 q1, flt2 p2, flt2 q2)
 {
-	TRACE_ENTER("MatchTwo");
 	return Mul(MatchSeg(p2,q2),Inv(MatchSeg(p1,q1)));
 }
 
 SAffine RotAbout(flt2 p, float ang)
 {
-	TRACE_ENTER("RotAbout");
 	return Mul(Translate(p.x,p.y),Mul(Rotate(ang),Translate(-p.x,-p.y)));
 }
 
 flt2 Intersect(flt2 p1, flt2 q1, flt2 p2, flt2 q2)
 {
-	TRACE_ENTER("Intersect");
 	float d=(q2.y-p2.y)*(q1.x-p1.x)-(q2.x-p2.x)*(q1.y-p1.y);
 	float uA=((q2.x-p2.x)*(p1.y-p2.y)-(q2.y-p2.y)*(p1.x-p2.x))/d;
 	return flt2::New(
@@ -231,27 +219,23 @@ flt2 Intersect(flt2 p1, flt2 q1, flt2 p2, flt2 q2)
 
 float FMin(float a, float b)
 {
-	TRACE_ENTER("FMin");
 	return a<b?a:b;
 }
 
 int GeomPointCount(SGeom* g0)
 {
-	TRACE_ENTER("GeomPointCount");
 	if(g0->kind==GEOM_HAT)return HAT_POINTS;
 	return g0->meta->num_pts;
 }
 
 flt2 GeomPoint(SGeom* g0, int idx)
 {
-	TRACE_ENTER("GeomPoint");
 	if(g0->kind==GEOM_HAT)return hat_outline[idx];
 	return g0->meta->shape[idx];
 }
 
 void MetaInit(SMetaTile& meta, int num_pts, float width)
 {
-	TRACE_ENTER("MetaInit");
 	meta.num_pts=num_pts;
 	meta.width=width;
 	meta.num_children=0;
@@ -259,7 +243,6 @@ void MetaInit(SMetaTile& meta, int num_pts, float width)
 
 void AddChild(SMetaTile& meta, SAffine T, SGeom* geom)
 {
-	TRACE_ENTER("AddChild");
 	meta.children[meta.num_children].T=T;
 	meta.children[meta.num_children].geom=geom;
 	meta.num_children++;
@@ -267,14 +250,12 @@ void AddChild(SMetaTile& meta, SAffine T, SGeom* geom)
 
 flt2 EvalChild(SMetaTile& meta, int child_idx, int pt_idx)
 {
-	TRACE_ENTER("EvalChild");
 	SChild& ch=meta.children[child_idx];
 	return TransPt(ch.T,GeomPoint(ch.geom,pt_idx));
 }
 
 void Recentre(SMetaTile& meta)
 {
-	TRACE_ENTER("Recentre");
 	float cx=0;
 	float cy=0;
 	for(int i=0;i<meta.num_pts;i++)
@@ -300,7 +281,6 @@ void Recentre(SMetaTile& meta)
 
 void InitHatOutline()
 {
-	TRACE_ENTER("InitHatOutline");
 	hat_outline[0]=HexPt(0,0);
 	hat_outline[1]=HexPt(-1,-1);
 	hat_outline[2]=HexPt(0,-2);
@@ -318,7 +298,6 @@ void InitHatOutline()
 
 void InitHatGeoms()
 {
-	TRACE_ENTER("InitHatGeoms");
 	for(int i=0;i<5;i++)
 	{
 		hat_geoms[i].kind=GEOM_HAT;
@@ -329,7 +308,6 @@ void InitHatGeoms()
 
 void WrapLevel(int level)
 {
-	TRACE_ENTER("WrapLevel");
 	for(int i=0;i<4;i++)
 	{
 		geom_levels[level].item[i].kind=GEOM_META;
@@ -340,7 +318,6 @@ void WrapLevel(int level)
 
 void InitLevel0()
 {
-	TRACE_ENTER("InitLevel0");
 	WrapLevel(0);
 
 	SMetaTile& H=meta_levels[0].item[TYPE_H];
@@ -409,7 +386,6 @@ void InitLevel0()
 
 void ConstructPatch(SMetaTile& patch, SGeom* H, SGeom* T, SGeom* P, SGeom* F)
 {
-	TRACE_ENTER("ConstructPatch");
 	SGeom* shapes[4];
 	shapes[TYPE_H]=H;
 	shapes[TYPE_T]=T;
@@ -485,13 +461,11 @@ void ConstructPatch(SMetaTile& patch, SGeom* H, SGeom* T, SGeom* P, SGeom* F)
 
 void CopyPatchChild(SMetaTile& dst, SMetaTile& patch, int idx)
 {
-	TRACE_ENTER("CopyPatchChild");
 	AddChild(dst,patch.children[idx].T,patch.children[idx].geom);
 }
 
 void ConstructMetatiles(SMetaTile& patch, SMetaTile& newH, SMetaTile& newT, SMetaTile& newP, SMetaTile& newF)
 {
-	TRACE_ENTER("ConstructMetatiles");
 	flt2 bps1=EvalChild(patch,8,2);
 	flt2 bps2=EvalChild(patch,21,2);
 	flt2 rbps=TransPt(RotAbout(bps1,-2.0*HAT_PI/3.0),bps2);
@@ -546,12 +520,11 @@ void ConstructMetatiles(SMetaTile& patch, SMetaTile& newH, SMetaTile& newT, SMet
 
 void BuildLevels()
 {
-	TRACE_ENTER("BuildLevels");
 	InitHatOutline();
 	InitHatGeoms();
 	InitLevel0();
 
-	for(int level=1;level<=BUILD_LEVEL;level++)
+	for(int level=1;level<=buildLevel;level++)
 	{
 		SMetaTile patch;
 			ConstructPatch(
@@ -574,7 +547,6 @@ void BuildLevels()
 
 void PathPolygon(flt2* pts, int n, SAffine T)
 {
-	TRACE_ENTER("PathPolygon");
 	flt2 p=TransPt(T,pts[0]);
 	g.clear();
 	g.M(p.x,p.y);
@@ -589,7 +561,6 @@ void PathPolygon(flt2* pts, int n, SAffine T)
 
 void DrawHat(int label, SAffine T)
 {
-	TRACE_ENTER("DrawHat");
 	PathPolygon(hat_outline,HAT_POINTS,T);
 	g.rgba32(hat_colors[label]);
 	g.fill1();
@@ -602,7 +573,6 @@ void DrawHat(int label, SAffine T)
 
 void DrawGeom(SGeom* geom, SAffine T)
 {
-	TRACE_ENTER("DrawGeom");
 	if(geom->kind==GEOM_HAT)
 	{
 		DrawHat(geom->label,T);
@@ -619,7 +589,6 @@ void DrawGeom(SGeom* geom, SAffine T)
 
 void DrawOutline(SMetaTile& meta, SAffine T, unsigned int color, float w)
 {
-	TRACE_ENTER("DrawOutline");
 	PathPolygon(&meta.shape[0],meta.num_pts,T);
 	g.width(w,1.0);
 	g.rgba32(color);
@@ -628,7 +597,6 @@ void DrawOutline(SMetaTile& meta, SAffine T, unsigned int color, float w)
 
 int CountHats(SGeom* geom)
 {
-	TRACE_ENTER("CountHats");
 	if(geom->kind==GEOM_HAT)return 1;
 	int n=0;
 	SMetaTile& meta=*geom->meta;
@@ -641,21 +609,8 @@ int CountHats(SGeom* geom)
 
 SAffine MakeScreenTransform(SMetaTile* root)
 {
-	TRACE_ENTER("MakeScreenTransform");
-	printf("MakeScreenTransform root ptr=%p\n",root);
-	fflush(stdout);
 	if(root==0)
-	{
-		printf("MakeScreenTransform root is null\n");
-		fflush(stdout);
 		return Ident();
-	}
-	printf("MakeScreenTransform root: num_pts=%i width=%f num_children=%i\n",root->num_pts,root->width,root->num_children);
-	for(int i=0;i<root->num_pts;i++)
-	{
-		printf("MakeScreenTransform root.shape[%i]=(%f,%f)\n",i,root->shape[i].x,root->shape[i].y);
-	}
-	fflush(stdout);
 	float minx=root->shape[0].x;
 	float maxx=root->shape[0].x;
 	float miny=root->shape[0].y;
@@ -678,14 +633,11 @@ SAffine MakeScreenTransform(SMetaTile* root)
 
 void RenderScene()
 {
-	TRACE_ENTER("RenderScene");
-	SGeom* root=&geom_levels[BUILD_LEVEL].item[TYPE_H];
-	printf("RenderScene root ptr=%p kind=%i label=%i meta=%p\n",root,root->kind,root->label,root->meta);
-	fflush(stdout);
+	SGeom* root=&geom_levels[buildLevel].item[TYPE_H];
 	SMetaTile* top=root->meta;
 	SAffine screen=MakeScreenTransform(top);
 
-	printf("hat tiling level %i, hats: %i\n", BUILD_LEVEL, CountHats(root));
+	printf("hat tiling level %i, hats: %i\n", buildLevel, CountHats(root));
 
 	g.rgba32(0xfff6f3ea);
 	g.FillRT();
@@ -693,9 +645,19 @@ void RenderScene()
 	DrawOutline(*top,screen,0x80202020,2.5);
 }
 
-int main()
+int main(int argc, char** argv)
 {
-	TRACE_ENTER("main");
+	if(argc>1)
+	{
+		char* a=argv[1];
+		int n=a[0]-'0';
+		if((a[0]<'1')||(a[0]>'0'+MAX_LEVEL)||(a[1]!=0))
+		{
+			printf("usage: Scinc hat_tiling.cpp [level]   level 1..%i, default 3\n",MAX_LEVEL);
+			return 1;
+		}
+		buildLevel=n;
+	}
 	BuildLevels();
 	SetPresentWait(true);
 	RenderScene();
