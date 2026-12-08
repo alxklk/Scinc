@@ -265,8 +265,18 @@ void NewDisk(int d, int k)
 // disk image goes into the drive, any other file is copied to the root
 // folder of the disk in it (a new empty one if the drive is empty), and
 // that disk is saved
+#ifdef PCAT
+int HdInsert(char* name, int fromFile);
+#endif
+
 int TakeFile(int d, char* name, int fromFile)
 {
+#ifdef PCAT
+    // d 2: the hard disk (the menu's H); an image bigger than a floppy with
+    // a partition table (dropped, say) goes there too
+    if(d==2)return HdInsert(name,fromFile);
+    if((fbLen>DISK_MAX)&(FB(510)==0x55)&(FB(511)==0xAA))return HdInsert(name,fromFile);
+#endif
     if(IsZip()!=0)
     {
         if(UnzipBest()!=0)return InsertBuffer(d,zipName,0);
@@ -425,6 +435,42 @@ void PowerOn()
     else ppiSwHigh=0x06;
     MachineReset();
 }
+
+#ifdef PCAT
+// the image in fbuf (picked, typed, dropped by H or downloaded) becomes drive
+// C; drive A is emptied and the PC reset, so that it boots from C. W writes
+// it to its file (a downloaded or picked one: disks/ natively, the page's
+// storage in a page, where only a small one fits)
+int HdInsert(char* name, int fromFile)
+{
+    char base[256];
+    char path[256];
+    char m[300];
+    BaseName(name,base);
+    if(fbLen<64*1024)
+    {
+        snprintf(m,300,"%s is not a hard disk image (%d bytes)",base,fbLen);
+        Osd(m);
+        return 0;
+    }
+    if(fromFile!=0)snprintf(path,256,"%s",name);
+#ifdef __JS__
+    else snprintf(path,256,"%s",base);
+#else
+    else snprintf(path,256,"disks/%s",base);
+#endif
+    char* old=hdBuf;
+    int had=hdCount;
+    HdTake(path);
+    if(had!=0)free((void*)old);
+    DiskEject(0);
+    dskName[0]=0;
+    PowerOn();
+    snprintf(m,300,"C: %s (%dK); A: emptied, reset: it boots from C",base,hdSize/1024);
+    Osd(m);
+    return 1;
+}
+#endif
 
 // ---------------------------------------------------------------- the CPU
 
@@ -924,6 +970,8 @@ void PollDrops()
         {
             // in a page the picker's file goes where it was asked for
             if(pickDrive>=0)d=pickDrive;
+            // (a picker left open for C and a floppy dropped meanwhile)
+            if((d==2)&&(DropDataSize()<=DISK_MAX))d=dropDrive;
             int n=DropDataSize();
             char* b=(char*)malloc(n+16);
             DropData(b,n+1);
@@ -1075,6 +1123,9 @@ void MenuKey(int c)
     }
     else if(c=='a')OpenPrompt(0);
     else if(c=='b')OpenPrompt(1);
+#ifdef PCAT
+    else if(c=='h')OpenPrompt(2);
+#endif
     else if(c=='1')Eject(0);
     else if(c=='2')Eject(1);
     else if(c=='x')SwapDrives();
@@ -1206,6 +1257,18 @@ void DrawMenu()
     OT("   other file: it is copied to the root folder of the disk in the drive)",40,72,c);
     OT("1  eject A        2  eject B        X  swap A and B",40,86,c);
     OT("N  new empty disk     O  open a saved disk",40,98,c);
+#ifdef PCAT
+    char hm[80];
+    char hb[256];
+    if(hdCount==0)snprintf(hm,80,"H  hard disk C: none");
+    else
+    {
+        BaseName(hdName,hb);
+        hb[24]=0;
+        snprintf(hm,80,"H  hard disk C: %s",hb);
+    }
+    OT(hm,350,98,c);
+#endif
     if(dropDrive==0)OT("D  new, saved, dropped, pasted disks and files go to: A",40,110,c);
     else OT("D  new, saved, dropped, pasted disks and files go to: B",40,110,c);
     OT("W  write the changed disks back to their files",40,122,c);
@@ -1278,10 +1341,12 @@ void DrawPrompt()
     ORect(0,150,winW,40,0xf0102040);
 #ifdef PC_DROP
     if(prompt==0)OT("disk for drive A: a file name or URL, Enter (Esc: cancel)",6,154,0xffffff60);
-    else OT("disk for drive B: a file name or URL, Enter (Esc: cancel)",6,154,0xffffff60);
+    else if(prompt==1)OT("disk for drive B: a file name or URL, Enter (Esc: cancel)",6,154,0xffffff60);
+    else OT("hard disk image for drive C: a file name or URL, Enter (Esc: cancel)",6,154,0xffffff60);
 #else
     if(prompt==0)OT("disk for drive A: a file name, Enter (Esc: cancel)",6,154,0xffffff60);
-    else OT("disk for drive B: a file name, Enter (Esc: cancel)",6,154,0xffffff60);
+    else if(prompt==1)OT("disk for drive B: a file name, Enter (Esc: cancel)",6,154,0xffffff60);
+    else OT("hard disk image for drive C: a file name, Enter (Esc: cancel)",6,154,0xffffff60);
 #endif
     int from=promptLen-100;
     if(from<0)from=0;

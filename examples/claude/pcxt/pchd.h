@@ -21,15 +21,15 @@ int hdDirty=0;
 char hdName[256];
 int hdStatus=0;             // INT 13h's last status
 
-// the image from a file; 0: not there
-int HdLoad(char* path)
+// the image in fbuf becomes the disk (fbuf is kept as it); name: where W
+// writes it; 0: too small
+int HdTake(char* name)
 {
-    if(ReadWholeFile(path)==0)return 0;
     if(fbLen<512)return 0;
     hdBuf=fbuf;
     hdSize=fbLen-(fbLen%512);
     fbLen=0;
-    snprintf(hdName,256,"%s",path);
+    snprintf(hdName,256,"%s",name);
     hdDirty=0;
     int sectors=hdSize/512;
     hdHeads=0;
@@ -63,6 +63,13 @@ int HdLoad(char* path)
     if(hdCyl>1024)hdCyl=1024;
     hdCount=1;
     return 1;
+}
+
+// the image from a file; 0: not there
+int HdLoad(char* path)
+{
+    if(ReadWholeFile(path)==0)return 0;
+    return HdTake(path);
 }
 
 int HdB(int i)

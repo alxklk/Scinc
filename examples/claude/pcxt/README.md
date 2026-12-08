@@ -47,6 +47,7 @@ other keys go to the PC.
 | Key | |
 |-----|-|
 | A, B | put a disk in drive A or B: type a file name or URL, Enter |
+| H | the AT and the 386: a hard disk image for drive C (a file name or URL; in a page the file picker); drive A is emptied and the PC reset, so it boots from C |
 | 1, 2 | eject the disk in A or B |
 | X | swap the disks in A and B |
 | N | a new empty disk (360K, 720K, 1.2M or 1.44M), formatted for DOS |
@@ -233,8 +234,12 @@ menu, video, floppies and speaker, on an IBM PC/AT-like board.
   and LBA), IDENTIFY, setting the translation (91h), and the commands that
   only answer. The geometry comes from the partition table, else 4 heads
   and 17 sectors (up to 34M) or 16 and 63. With `-hd` and no `-a`, drive A
-  is empty and the PC boots from C. W in the menu (or `-W` with `-d`)
-  writes the changed disks back.
+  is empty and the PC boots from C. H in the menu attaches one while the
+  emulator runs (in a page too, by the file picker), as does dropping an
+  image bigger than a floppy with a partition table; drive A is emptied
+  and the PC reset. W in the menu (or `-W` with `-d`) writes the changed
+  disks back; in a page that is the browser's storage, where a disk past
+  its 5 MB or so is kept only while the page is open.
 
 - **80287 coprocessor** (`fpu287.h`; `-nofpu` takes it out): the eight
   registers are doubles, the precision the real chip gives with its
@@ -448,6 +453,10 @@ are downloaded when it runs, and the disk is not kept in the repository:
 
     ./mkdemos.sh                        # curl, unzip, mtools, mkfs.fat, as, ld; the emulator for SYS
     Scinc pcat386.cpp -hd disks/demos.img       # or native/build/pcat386
+
+In a page (`pcat386.cpp` from `../../html_server.py`) F12, H picks
+`demos.img` with the browser's file picker, or drop it on the page: it
+boots from C. Mars runs there too.
 
 | Type | The demo | Its setup |
 |---|---|---|
