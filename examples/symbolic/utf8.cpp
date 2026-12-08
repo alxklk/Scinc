@@ -3,7 +3,6 @@
 
 #ifdef __SCINC__
 	#define const
-	#define unsigned
 #endif
 
 struct SUtf8

@@ -185,8 +185,8 @@ void MixMp3(int slot)
 	int bp=0;
 	for(int i=NFFT/2;i<NFFT;i++)
 	{
-		int l=(buf[bp+1]<<8)+buf[bp];
-		int r=(buf[bp+3]<<8)+buf[bp+2];
+		int l=((unsigned char)buf[bp+1]<<8)+(unsigned char)buf[bp];
+		int r=((unsigned char)buf[bp+3]<<8)+(unsigned char)buf[bp+2];
 		if(l>=32768)l=l-65536;
 		if(r>=32768)r=r-65536;
 		bp+=4;
@@ -296,7 +296,7 @@ void GenerateSamples()
 			for(int i=NFFT/2;i<NFFT;i++)
 			{
 				int idx=i+i;
-				int val=((buf[bp+1]<<8)+(buf[bp]));
+				int val=(((unsigned char)buf[bp+1]<<8)+((unsigned char)buf[bp]));
 				if(val>32768)
 					val=-65535+val;
 				float l=val/(65536.);

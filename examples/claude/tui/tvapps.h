@@ -2825,7 +2825,7 @@ int TeAskName(char* name)
 	int o=0;
 	while((t[a]!=0)&&(o<TE_NAMELEN-1))
 	{
-		int c=t[a];
+		int c=(unsigned char)t[a];
 		if((c!='[')&&(c!=']')&&(c>=32))
 		{
 			name[o]=c;

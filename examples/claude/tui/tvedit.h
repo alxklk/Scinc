@@ -146,7 +146,7 @@ void HlInit()
 // Is the n bytes of text at vwText[p] a keyword of lang (LANG_C or LANG_PY)?
 int HlIsKeyword(int lang, int p, int n)
 {
-	int first=vwText[p];
+	int first=(unsigned char)vwText[p];
 	if(first>=128)return 0;
 	char* words=hlWords;
 	int w=hlFirst[first];
@@ -1690,17 +1690,17 @@ void EdWordLeft(int win, int extend)
 	int x=e.cx;
 	while(x>0)
 	{
-		int c=vwText[p+x-1];
+		int c=(unsigned char)vwText[p+x-1];
 		if(c>' ')break;
 		x--;
 	}
 	if(x>0)
 	{
-		int c=vwText[p+x-1];
+		int c=(unsigned char)vwText[p+x-1];
 		int word=EdIsWord(c);
 		while(x>0)
 		{
-			int k=vwText[p+x-1];
+			int k=(unsigned char)vwText[p+x-1];
 			if(EdIsWord(k)!=word)break;
 			if(k<=' ')break;
 			x--;
@@ -1722,13 +1722,13 @@ void EdWordRight(int win, int extend)
 	}
 	int p=vwLine[i];
 	int x=e.cx;
-	int first=vwText[p+x];
+	int first=(unsigned char)vwText[p+x];
 	if(first>' ')
 	{
 		int word=EdIsWord(first);
 		while(x<len)
 		{
-			int k=vwText[p+x];
+			int k=(unsigned char)vwText[p+x];
 			if(EdIsWord(k)!=word)break;
 			if(k<=' ')break;
 			x++;
@@ -1736,7 +1736,7 @@ void EdWordRight(int win, int extend)
 	}
 	while(x<len)
 	{
-		int c=vwText[p+x];
+		int c=(unsigned char)vwText[p+x];
 		if(c>' ')break;
 		x++;
 	}
@@ -1755,13 +1755,13 @@ void EdSelectWord(int win)
 	int b=e.cx;
 	while(a>0)
 	{
-		int c=vwText[p+a-1];
+		int c=(unsigned char)vwText[p+a-1];
 		if(!EdIsWord(c))break;
 		a--;
 	}
 	while(b<len)
 	{
-		int c=vwText[p+b];
+		int c=(unsigned char)vwText[p+b];
 		if(!EdIsWord(c))break;
 		b++;
 	}
@@ -2665,12 +2665,12 @@ int EdMatch(int p, int x, int n, int len)
 	{
 		if(x>0)
 		{
-			int c=vwText[p+x-1];
+			int c=(unsigned char)vwText[p+x-1];
 			if(EdIsWord(c))return 0;
 		}
 		if(x+n<len)
 		{
-			int c=vwText[p+x+n];
+			int c=(unsigned char)vwText[p+x+n];
 			if(EdIsWord(c))return 0;
 		}
 	}

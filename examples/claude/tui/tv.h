@@ -1169,7 +1169,7 @@ void StrCpy(char* d, char* s, int max)
 // Decodes one UTF-8 code point at s[i] and moves i past it. Invalid bytes give '?'.
 int TvUtf8One(char* s, int& i)
 {
-	int c=s[i];
+	int c=(unsigned char)s[i];
 	i++;
 	if(c<0x80)return c;
 	int more=0;
@@ -1434,7 +1434,7 @@ int TvUtf8(char* s, int& i)
 	// the marks are CC 80 .. CD AF in UTF-8
 	while(true)
 	{
-		int b0=s[i];
+		int b0=(unsigned char)s[i];
 		if((b0!=0xCC)&&(b0!=0xCD))break;
 		int j=i;
 		int m=TvUtf8One(s,j);
