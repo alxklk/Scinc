@@ -1,4 +1,4 @@
-# made by mkdisk.sh, sst_convert.py, attests/build.sh, native/build.sh, the tests and -S;
+# made by mkdisk.sh, music/mkmusic.sh, sst_convert.py, attests/build.sh, native/build.sh, the tests and -S;
 # disks made with the menu (N) or by dropping files
 fdwork/
 sst/
@@ -12,3 +12,5 @@ native/build/
 attests/out/
 disks/new*.img
 disks/disks.lst
+music/out/
+music/work/

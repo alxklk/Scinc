@@ -13,5 +13,12 @@ https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/distributions/1.3/
 (the 1.3 release; the Floppy Edition and the packages `edit` and `choice`
 are what `mkdisk.sh` uses).
 
+`music.img` is a 1.44M floppy of music for the Sound Blaster, made by
+`../music/mkmusic.sh`: original pieces (FM register files, WAVs, MIDI
+files) written for the emulator's tests, its two players FMPLAY and
+PLAYWAV, and DOSMid 0.9.7 (Mateusz Viste, 2-clause BSD, from the FreeDOS
+1.3 repository; its licence is in `DOSMID\DOSMID.TXT` on the disk). See
+"The music disk" in `../README.md`.
+
 Disks downloaded or dropped into the emulator are written here when you
 save them (F12, W).

@@ -2,11 +2,12 @@
 // (with the A20 gate and the CPU's reset), port 92h, the MC146818 CMOS
 // clock, and a BIOS extension ROM that makes GLaBIOS (an XT BIOS) an AT's:
 // INT 15h's extended memory and protected mode services, INT 1Ah's clock,
+// INT 16h's functions for the AT's keyboard (05h, 10h-12h),
 // the second PIC's interrupts, the resume after the CPU is reset (CMOS
 // shutdown codes 5 and 0Ah), and the hard disk (pchd.h).
 //
 // The extension ROM's code only writes port ECh (its start) or EDh (its
-// INT 13h, 15h, 19h and 1Ah) and returns; the emulator does the work then,
+// INT 13h, 15h, 16h, 19h and 1Ah) and returns; the emulator does the work then,
 // as the VGA BIOS's (pcvgabios.h).
 
 // ---------------------------------------------------------------- 8042
@@ -542,16 +543,17 @@ int AtOut(int port, int v)
 
 #define AR_SEG 0xE000
 #define AR_SIZE 2048
-#define AR_STUBS 0x10           // 8 bytes each: INT 13h 15h 19h 1Ah
+#define AR_STUBS 0x10           // 8 bytes each: INT 13h 15h 19h 1Ah 16h
 #define AR_IRQ 0x40             // the second PIC's interrupts
 #define AR_IRQ9 0x50
 #define AR_IRQ8 0x60
 #define AR_IRQ13 0x70
+#define AR_NINT 5               // the hooked interrupts
 #define AR_CHAIN 0x80           // the old vectors, 4 bytes each
 #define AR_CONF 0xA0            // INT 15h C0h's table
 #define AR_HDP 0xC0             // the hard disks' parameter tables, 16 bytes each
 
-int arInts[4]={0x13,0x15,0x19,0x1A};
+int arInts[AR_NINT]={0x13,0x15,0x19,0x1A,0x16};
 
 int ArHex(int c)
 {
@@ -586,7 +588,7 @@ void AtRomMake()
     mem[b+1]=0xAA;
     mem[b+2]=AR_SIZE/512;
     ArBytes(3,"E6EC CB");                              // out 0ECh,al; retf
-    for(int k=0;k<4;k++)
+    for(int k=0;k<AR_NINT;k++)
     {
         int o=AR_STUBS+k*8;
         int c=AR_CHAIN+k*4;
@@ -614,7 +616,7 @@ void HdRomInit();
 void AtRomInit()
 {
     int b=AR_SEG<<4;
-    for(int k=0;k<4;k++)
+    for(int k=0;k<AR_NINT;k++)
     {
         int n=arInts[k];
         for(int j=0;j<4;j++)mem[b+AR_CHAIN+k*4+j]=mem[n*4+j];
@@ -820,6 +822,58 @@ int Int1A()
     return 1;
 }
 
+// INT 16h: what an AT's BIOS (from 1986, the enhanced keyboard's) has and
+// GLaBIOS (an XT's: 00h-02h only) has not. 10h and 11h, its 00h and 01h
+// for the enhanced keyboard, go on to GLaBIOS's as those; 12h gives the
+// shift keys of 40:17, 40:18 and 40:96; 05h puts a key in the buffer;
+// 03h, the typematic rate, is taken and ignored. Programs that ask for 11h
+// see a key always waiting on an XT BIOS, which leaves the flags as they
+// were: Open Cubic Player waits for it forever.
+int Int16()
+{
+    int ah=(rg[0]>>8)&255;
+    if((ah==0x10)||(ah==0x11))
+    {
+        SetAH(ah-0x10);
+        return 0;
+    }
+    if(ah==0x12)
+    {
+        int m18=mem[0x418];
+        int m96=mem[0x496];
+        SetAL(mem[0x417]);
+        SetAH((m18&0x73)|(m96&0x0C)|((m18&4)<<5));
+        return 1;
+    }
+    if(ah==0x05)
+    {
+        int head=mem[0x41A]|(mem[0x41B]<<8);
+        int tail=mem[0x41C]|(mem[0x41D]<<8);
+        int start=mem[0x480]|(mem[0x481]<<8);
+        int end=mem[0x482]|(mem[0x483]<<8);
+        if(start==0)
+        {
+            start=0x1E;
+            end=0x3E;
+        }
+        int nt=tail+2;
+        if(nt>=end)nt=start;
+        if(nt==head)
+        {
+            SetAL(1);
+            return 1;
+        }
+        mem[0x400+tail]=rg[1]&255;
+        mem[0x401+tail]=(rg[1]>>8)&255;
+        mem[0x41C]=nt&255;
+        mem[0x41D]=nt>>8;
+        SetAL(0);
+        return 1;
+    }
+    if(ah==0x03)return 1;
+    return 0;
+}
+
 int Int13();
 int Int19();
 
@@ -841,6 +895,7 @@ void AtRomCall()
         done=Int19();
     }
     else if(k==3)done=Int1A();
+    else if(k==4)done=Int16();
     // done: to the stub's IRET; 2: it went elsewhere
     if(done==1)ip=AR_STUBS+k*8+7;
 }
