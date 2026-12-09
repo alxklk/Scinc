@@ -28,7 +28,7 @@ char tapeName[256];
 
 void AddPulse(int kind, int t){
     if(t<0) t=0;
-    if(tpCap!=0) if(tpN<tpCap) tpul[tpN]=t*4+kind;
+    if(tpCap!=0 && tpN<tpCap) tpul[tpN]=t*4+kind;
     tpN++;
 }
 
@@ -74,7 +74,7 @@ void AddRomBlock(int dat, int len, int pause, int pilotT, int sync1, int sync2,
 
 void AddStdBlock(int dat, int len, int pause){
     int pilots=3223;
-    if(len>0) if(TB(dat)<128) pilots=8063;
+    if(len>0 && TB(dat)<128) pilots=8063;
     AddRomBlock(dat,len,pause,2168,667,735,855,1710,pilots,8,1);
 }
 
@@ -102,7 +102,7 @@ int ParseTzx(){
     while(p<tdatLen){
         int id=TB(p); p++;
         if(id==0x10){
-            int pause=TW(p); int len=TW(p+2);
+            int pause=TW(p), len=TW(p+2);
             AddStdBlock(p+4,len,pause);
             p=p+4+len;
         } else if(id==0x11){
@@ -112,7 +112,7 @@ int ParseTzx(){
             p=p+18+len;
         } else if(id==0x12){
             AddBlock(p,0,0);
-            int t=TW(p); int n=TW(p+2);
+            int t=TW(p), n=TW(p+2);
             for(int i=0;i<n;i++) AddPulse(0,t);
             p=p+4;
         } else if(id==0x13){
@@ -128,11 +128,11 @@ int ParseTzx(){
             AddPause(TW(p+5));
             p=p+10+len;
         } else if(id==0x15){
-            int tps=TW(p); int pause=TW(p+2); int lb=TB(p+4); int len=T3(p+5);
+            int tps=TW(p), pause=TW(p+2), lb=TB(p+4), len=T3(p+5);
             AddBlock(p+8,len,0);
             for(int i=0;i<len;i++){
                 int b=TB(p+8+i);
-                int nb=8; if(i==len-1) if(lb>0) nb=lb;
+                int nb=8; if(i==len-1 && lb>0) nb=lb;
                 for(int k=0;k<nb;k++){
                     if(((b<<k)&128)!=0) AddPulse(2,tps); else AddPulse(1,tps);
                 }
@@ -282,12 +282,12 @@ void LoaderDetect(){
     if(tapeLoaded==0) return;
     int dt=zT-feLastT;
     int near=0;
-    if(zPC==feLastPC) if(dt>=0) if(dt<1500) near=1;
+    if(zPC==feLastPC && dt>=0 && dt<1500) near=1;
     if(near!=0) feCount++; else feCount=0;
     feLastT=zT; feLastPC=zPC;
     if(feCount<40) return;
     loaderFrame=frameNo;
-    if(tapePlaying==0) if(tpIdx<tpN){ TapePlay(); autoPlay=1; }
+    if(tapePlaying==0 && tpIdx<tpN){ TapePlay(); autoPlay=1; }
 }
 
 // once a frame
@@ -309,7 +309,7 @@ int TrapLoad(){
     if(rp[0]!=basicRom*16384) return 0;
     if(tapePlaying!=0) return 0;
     int b=tapeBlk;
-    if(b<nBlk) if(tpIdx>blkPul[b]) b++;
+    if(b<nBlk && tpIdx>blkPul[b]) b++;
     while(b<nBlk){ if(blkPul[b]<tpN) break; b++; }
     if(b>=nBlk) return 0;
     int de=(zD<<8)|zE;

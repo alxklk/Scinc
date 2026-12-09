@@ -57,8 +57,6 @@ void TapeRewind();
 #include "../net/http.h"
 #endif
 
-typedef char* pchar;
-
 // ---- keyboard -------------------------------------------------------------------
 // A Spectrum key is row*5+bit (rows as the ULA scans them).
 #define K_CAPS 0
@@ -88,10 +86,9 @@ void InitKeys(){
     char* rows="#ZXCVASDFGQWERT1234509876POIUY#LKJH##MNB";
     for(int i=0;i<40;i++){
         int c=rows[i];
-        if(c>='A') if(c<='Z') letterKey[c-'A']=i;
-        if(c>='0') if(c<='9') digitKey[c-'0']=i;
+        if(c>='A' && c<='Z') letterKey[c-'A']=i;
+        if(c>='0' && c<='9') digitKey[c-'0']=i;
     }
-    for(int i=0;i<32;i++){ held[i]=0; heldShiftDigit[i]=0; }
 }
 
 void Press(int k){
@@ -126,9 +123,9 @@ void TypeText(char* s){
     int i=0;
     while(s[i]!=0){
         int c=s[i];
-        if(c>='a') if(c<='z') Inject(letterKey[c-'a'],-1);
-        if(c>='A') if(c<='Z') Inject(letterKey[c-'A'],K_CAPS);
-        if(c>='0') if(c<='9') Inject(digitKey[c-'0'],-1);
+        if(c>='a' && c<='z') Inject(letterKey[c-'a'],-1);
+        if(c>='A' && c<='Z') Inject(letterKey[c-'A'],K_CAPS);
+        if(c>='0' && c<='9') Inject(digitKey[c-'0'],-1);
         if(c==' ') Inject(K_SPACE,-1);
         if(c=='\n') Inject(K_ENTER,-1);
         if(c=='|') Inject(digitKey[6],K_CAPS);   // cursor down (for tests)
@@ -143,7 +140,7 @@ void HostKeyDown(int code){
     if(heldN>=32) return;
     held[heldN]=code;
     heldShiftDigit[heldN]=0;
-    if(code>='0') if(code<='9') if(shiftDown!=0) heldShiftDigit[heldN]=1;
+    if(code>='0' && code<='9' && shiftDown!=0) heldShiftDigit[heldN]=1;
     heldN++;
 }
 
@@ -193,22 +190,21 @@ void BuildKeys(){
     int inj=0;
     if(injFrames>0){
         injFrames--;
-        if(injCur>=0) if(injFrames>=injLen-6){ Press(injCur&63); Press((injCur>>6)-1); inj=1; }
+        if(injCur>=0 && injFrames>=injLen-6){ Press(injCur&63); Press((injCur>>6)-1); inj=1; }
     }
-    if(injFrames==0) if(injHead!=injTail){
+    if(injFrames==0 && injHead!=injTail){
         injCur=injQ[injHead]; injHead=(injHead+1)&255;
         injFrames=10;
         if((injCur&63)==K_ENTER) injFrames=40;   // the editor works on the line
         injLen=injFrames;
-
     }
     shiftDown=0;
     for(int i=0;i<heldN;i++){
         int c=held[i];
         if(c==3004 || c==3005){ shiftDown=1; if(inj==0) Press(K_CAPS); }
         if(c==3000 || c==3001) Press(K_SYM);
-        if(c>='a') if(c<='z') Press(letterKey[c-'a']);
-        if(c>='0') if(c<='9') if(heldShiftDigit[i]==0) Press(digitKey[c-'0']);
+        if(c>='a' && c<='z') Press(letterKey[c-'a']);
+        if(c>='0' && c<='9' && heldShiftDigit[i]==0) Press(digitKey[c-'0']);
         if(c==' ') Press(K_SPACE);
         if(c==4013) Press(K_ENTER);
         if(c==4008){ Press(K_CAPS); Press(digitKey[0]); }
@@ -238,30 +234,45 @@ void Osd(char* s){
     printf("%s\n",osdMsg);
 }
 
-// (stext calls, not a string table: Scinc mislinks repeated literals in
-// global initialisers)
+// the help, a line each ("" leaves a gap)
+#ifdef ZX_DROP
+#define HELP_N 18
+#else
+#define HELP_N 16
+#endif
+char* helpText[HELP_N]={
+    "Shift   CAPS SHIFT    Ctrl  SYMBOL SHIFT",
+    "Bksp    DELETE        Tab   EXTEND MODE",
+    "Esc     BREAK     Arrows+Alt joystick",
+    "",
+    "F1  this help         F2  save snapshot",
+    "F3  load the last snapshot   F4  open file",
+    "F5  reset     F6  48K / 128K / Pentagon",
+    "F7  tape play/stop    F8  rewind tape",
+    "F9  turbo             F10 joystick type",
+    "F11 instant loading   F12 sound on/off",
+    "Shift+F12 flicker mixing: auto/on/off",
+    "PgUp/PgDn window scale   Home backend",
+    "Ins virtual keyboard window",
+    "",
+    "Scinc zx.cpp [-48|-128|-p] [-s N] [-m N] [file]",
+    "files: .tap .tzx .sna .z80 .scr .trd .scl .zip"
+#ifdef ZX_DROP
+    ,
+    "drop files or links here; Shift+Ins or",
+    "Ctrl+V pastes a link, a path or text"
+#endif
+};
+
 void DrawHelp(){
     g.Rect(12,12,296,242,0xe0101020);
-    int x=20; int y=18; int c=0xffd0d0d0;
+    int x=20, y=18;
     stext("ZX SPECTRUM 48K/128K IN SCINC",x,y,0xffffff60); y+=18;
-    stext("Shift   CAPS SHIFT    Ctrl  SYMBOL SHIFT",x,y,c); y+=12;
-    stext("Bksp    DELETE        Tab   EXTEND MODE",x,y,c); y+=12;
-    stext("Esc     BREAK     Arrows+Alt joystick",x,y,c); y+=18;
-    stext("F1  this help         F2  save snapshot",x,y,c); y+=12;
-    stext("F3  load the last snapshot   F4  open file",x,y,c); y+=12;
-    stext("F5  reset     F6  48K / 128K / Pentagon",x,y,c); y+=12;
-    stext("F7  tape play/stop    F8  rewind tape",x,y,c); y+=12;
-    stext("F9  turbo             F10 joystick type",x,y,c); y+=12;
-    stext("F11 instant loading   F12 sound on/off",x,y,c); y+=12;
-    stext("Shift+F12 flicker mixing: auto/on/off",x,y,c); y+=12;
-    stext("PgUp/PgDn window scale   Home backend",x,y,c); y+=12;
-    stext("Ins virtual keyboard window",x,y,c); y+=18;
-    stext("Scinc zx.cpp [-48|-128|-p] [-s N] [-m N] [file]",x,y,c); y+=12;
-    stext("files: .tap .tzx .sna .z80 .scr .trd .scl .zip",x,y,c); y+=12;
-#ifdef ZX_DROP
-    stext("drop files or links here; Shift+Ins or",x,y,c); y+=12;
-    stext("Ctrl+V pastes a link, a path or text",x,y,c); y+=12;
-#endif
+    for(int i=0;i<HELP_N;i++){
+        char* t=helpText[i];
+        if(t[0]==0){ y+=6; continue; }
+        stext(t,x,y,0xffd0d0d0); y+=12;
+    }
 }
 
 void DrawPrompt();
@@ -311,7 +322,6 @@ void MixInit(){
     prevScr=(int*)malloc(SW*SH*4);
     mixScr=(int*)malloc(SW*SH*4);
     for(int i=0;i<SW*SH;i++){ prevScr[i]=0xff000000; mixScr[i]=0xff000000; }
-    for(int i=0;i<3072;i++) mixHist[i]=0;
 }
 
 int MixOn(){
@@ -327,8 +337,7 @@ int MixOn(){
 // flip between banks 5 and 7).
 void MixDetect(){
     int bs=scrBank*16384;
-    int diff1=0;              // bytes unlike the last frame
-    int diff2=0;              // bytes unlike the frame before it
+    int diff1=0, diff2=0;     // bytes unlike the last frame, the frame before it
     for(int i=0;i<1536;i++){
         int a=i*8;                       // every 8th pixel byte, then
         if(i>=768) a=6144+(i-768);       // all 768 attributes
@@ -341,10 +350,10 @@ void MixDetect(){
         mixHist[i]=c;
     }
     int flip=0;
-    if(scrBank!=mixBank1) if(scrBank==mixBank2) flip=1;
+    if(scrBank!=mixBank1 && scrBank==mixBank2) flip=1;
     mixBank2=mixBank1; mixBank1=scrBank;
     int isAlt=0;
-    if(diff1>=16) if(diff2*2<diff1) isAlt=1;
+    if(diff1>=16 && diff2*2<diff1) isAlt=1;
     if(flip!=0) isAlt=1;
     mixBits=((mixBits<<1)|isAlt)&0x3fffffff;
     // on when 6 of the last 16 frames alternated (effects that animate
@@ -374,7 +383,7 @@ void RunFrame(int audio, int render){
     BuildKeys();
     intEnd=intLen;
     bIdx=0; bCol=bStart;
-    if(render!=0) if(MixOn()!=0) if(prevFresh==0) for(int i=0;i<81920;i++) prevScr[i]=scr[i];
+    if(render!=0 && MixOn()!=0 && prevFresh==0) for(int i=0;i<81920;i++) prevScr[i]=scr[i];
     if(render!=0) prevFresh=0;
     if(render!=0){
         for(int y=0;y<SH;y++){
@@ -403,8 +412,8 @@ int EndsWith(char* s, char* e){
     int m=0; while(e[m]!=0) m++;
     if(m>n) return 0;
     for(int i=0;i<m;i++){
-        int a=s[n-m+i]; int b=e[i];
-        if(a>='A') if(a<='Z') a=a+32;
+        int a=s[n-m+i], b=e[i];
+        if(a>='A' && a<='Z') a=a+32;
         if(a!=b) return 0;
     }
     return 1;
@@ -438,12 +447,12 @@ int FileKind(char* name){
     if(EndsWith(name,".trd")!=0) return 6;
     if(EndsWith(name,".scl")!=0) return 7;
     if(IsZip()!=0) return 5;
-    if(fbLen>=9) if(FB(0)=='S') if(FB(1)=='I') if(FB(2)=='N') if(FB(3)=='C') if(FB(4)=='L') if(FB(5)=='A') return 7;
-    if(fbLen>=2304) if((fbLen&255)==0) if(FB(0x8e7)==0x10) return 6;   // TR-DOS's mark on the disk
-    if(fbLen>=10) if(FB(0)=='Z') if(FB(1)=='X') if(FB(2)=='T') if(FB(3)=='a') return 1;
+    if(fbLen>=9 && FB(0)=='S' && FB(1)=='I' && FB(2)=='N' && FB(3)=='C' && FB(4)=='L' && FB(5)=='A') return 7;
+    if(fbLen>=2304 && (fbLen&255)==0 && FB(0x8e7)==0x10) return 6;   // TR-DOS's mark on the disk
+    if(fbLen>=10 && FB(0)=='Z' && FB(1)=='X' && FB(2)=='T' && FB(3)=='a') return 1;
     if(fbLen==49179 || fbLen==131103 || fbLen==147487) return 2;
     if(fbLen==6912) return 4;
-    if(fbLen>=21) if(FW(0)==19) if(FB(2)==0) return 1;   // a TAP header block
+    if(fbLen>=21 && FW(0)==19 && FB(2)==0) return 1;   // a TAP header block
     return 0;
 }
 
@@ -464,8 +473,7 @@ int OpenBuffer(char* name){
     }
     if(kind==6 || kind==7){
         if(betaOk==0){ Osd("a disk needs a TR-DOS ROM in roms/trdos.rom"); return 0; }
-        int ok6=0;
-        if(kind==6) ok6=InsertTrd(); else ok6=InsertScl();
+        int ok6=kind==6 ? InsertTrd() : InsertScl();
         if(ok6==0){ Osd("bad disk image"); return 0; }
         FullReset();
         BootDisk();
@@ -501,22 +509,19 @@ char dlMsg[96];
 
 // the file name at the end of a URL's path, %xx decoded ("download" if none)
 void UrlFileName(char* url, char* out){
-    int start=0;
-    int end=0;
+    int start=0, end=0;
     while(url[end]!=0){
         int c=url[end];
         if(c=='?' || c=='#') break;
         if(c=='/') start=end+1;
         end++;
     }
-    int n=0;
-    int i=start;
+    int n=0, i=start;
     while(i<end){
         if(n>=250) break;
         int c=url[i];
-        if(c=='%') if(i+2<end){
-            int h=0;
-            int ok=1;
+        if(c=='%' && i+2<end){
+            int h=0, ok=1;
             for(int k=1;k<3;k++){
                 int d=url[i+k];
                 if(d>='0' && d<='9') h=h*16+d-'0';
@@ -562,7 +567,7 @@ void PollDownload(){
     }
     // a network error (in a page also: the site does not allow downloads
     // from other pages): once more through the page's own server
-    if(st<0) if(dlProxied==0){
+    if(st<0 && dlProxied==0){
         char via[2300];
         if(DropProxyUrl(dlUrl,via,2300)>0){
             HttpFree(dlId);
@@ -578,8 +583,8 @@ void PollDownload(){
 }
 
 int LooksLikeUrl(char* s){
-    if(s[0]=='h') if(s[1]=='t') if(s[2]=='t') if(s[3]=='p') return 1;
-    if(s[0]=='f') if(s[1]=='t') if(s[2]=='p') if(s[3]==':') return 1;
+    if(s[0]=='h' && s[1]=='t' && s[2]=='t' && s[3]=='p') return 1;
+    if(s[0]=='f' && s[1]=='t' && s[2]=='p' && s[3]==':') return 1;
     return 0;
 }
 
@@ -627,7 +632,7 @@ void FKey(int f){
     if(f==6){
         // 48K, 128K, Pentagon; a disk in the drive is started again
         SetModel((model+1)%3); FullReset();
-        if(diskIn!=0) if(betaOk!=0) BootDisk();
+        if(diskIn!=0 && betaOk!=0) BootDisk();
         if(model==0) Osd("ZX Spectrum 48K");
         else if(model==1) Osd("ZX Spectrum 128K");
         else Osd("Pentagon 128");
@@ -637,7 +642,7 @@ void FKey(int f){
         else if(tapePlaying!=0){ TapeStop(); autoPlay=0; Osd("tape stopped"); }
         else { TapePlay(); autoPlay=0; Osd("tape playing"); }
     }
-    if(f==8){ if(tapeLoaded!=0){ TapeRewind(); Osd("tape rewound"); } }
+    if(f==8 && tapeLoaded!=0){ TapeRewind(); Osd("tape rewound"); }
     if(f==9){ turbo=1-turbo; if(turbo!=0) Osd("turbo on"); else Osd("turbo off"); }
     if(f==10){
         joyMode=(joyMode+1)&3;
@@ -645,7 +650,7 @@ void FKey(int f){
         char m[96]; snprintf(m,96,"joystick: %s",joyName[joyMode]); Osd(m);
     }
     if(f==11){ flashLoad=1-flashLoad; if(flashLoad!=0) Osd("instant tape loading on"); else Osd("instant tape loading off: real speed"); }
-    if(f==12) if(shiftDown!=0){
+    if(f==12 && shiftDown!=0){
         mixMode=(mixMode+1)%3;
         if(mixMode==0) Osd("flicker mixing: automatic");
         if(mixMode==1) Osd("flicker mixing: always");
@@ -722,8 +727,7 @@ void ModeName(int mode, char* out){
 void RemakeMain(int scale, int mode){
     if(scale<1) scale=1;
     if(scale>8) scale=8;
-    int ox=0;
-    int oy=0;
+    int ox=0, oy=0;
     wsys.GetWindowPos(mainWin,&ox,&oy);
     int px=ox;                // no move seen: the frame is at 0,0 (or no WM)
     int py=oy;
@@ -768,7 +772,7 @@ void NextMode(){
 void MainResized(int w, int h){
 #ifndef __JS__
     if(w<=0 || h<=0) return;
-    if(w==SW*mainScale) if(h==SH*mainScale){ resizeW=0; return; }
+    if(w==SW*mainScale && h==SH*mainScale){ resizeW=0; return; }
     if(Time()-remadeAt<1.0) return;    // the new window settling
     resizeW=w; resizeH=h;
     resizeAt=Time()+0.4;
@@ -778,9 +782,8 @@ void MainResized(int w, int h){
 void CheckResize(){
     if(resizeW==0) return;
     if(Time()<resizeAt) return;
-    int sx=resizeW/SW;
-    int sy=resizeH/SH;
-    int s=sx; if(sy<s) s=sy;
+    int sx=resizeW/SW, sy=resizeH/SH;
+    int s=sx<sy ? sx : sy;
     if(s<1) s=1;
     if(s>8) s=8;
     resizeW=0;
@@ -796,7 +799,7 @@ void HandleEvents(){
             if(ev.w==mainWin) MainResized(ev.z,ev.h);
             continue;
         }
-        if(kbdWin>=0) if(ev.w==kbdWin){
+        if(kbdWin>=0 && ev.w==kbdWin){
             if(ev.type=='WDEL'){ CloseKbd(); continue; }
             if(ev.type=='MLDN' || ev.type=='MLUP' || ev.type=='MRDN'){ KbdMouse(ev.type,ev.x,ev.y); continue; }
         }
@@ -813,8 +816,8 @@ void HandleEvents(){
             // DropPoll; F4 there opens the browser's file picker.
             int ctrl=0;
             for(int i=0;i<heldN;i++) if(held[i]==3000 || held[i]==3001) ctrl=1;
-            if(c==4012) if(shiftDown!=0){ DropPaste(); continue; }
-            if(c=='v') if(ctrl!=0){
+            if(c==4012 && shiftDown!=0){ DropPaste(); continue; }
+            if(c=='v' && ctrl!=0){
 #ifndef __JS__
                 DropPaste();
 #endif
@@ -833,8 +836,8 @@ void HandleEvents(){
                 heldN=0;
                 continue;
             }
-            if(c>=2001) if(c<=2012){ FKey(c-2000); continue; }
-            if(showHelp!=0) if(c==1000){ showHelp=0; continue; }
+            if(c>=2001 && c<=2012){ FKey(c-2000); continue; }
+            if(showHelp!=0 && c==1000){ showHelp=0; continue; }
             if(c==3004 || c==3005) shiftDown=1;
             HostKeyDown(c);
         } else if(ev.type=='KBUP'){
@@ -846,15 +849,9 @@ void HandleEvents(){
     }
 }
 
-int main(int argc, pchar* argv){
-    int m=1;
-    int scale=2;
-    int mode=1;
-    int fileArg=0;
-    int shotAt=0;
-    int typeArg=0;
-    int bench=0;
-    int kbdAtStart=0;
+int main(int argc, char** argv){
+    int m=1, scale=2, mode=1;
+    int fileArg=0, shotAt=0, typeArg=0, bench=0, kbdAtStart=0;
     char* shotName="zxshot.png";
     for(int i=1;i<argc;i++){
         char* a=argv[i];
@@ -867,12 +864,12 @@ int main(int argc, pchar* argv){
             if(a[1]=='q') soundOn=0;
             if(a[1]=='b') bench=1;
             if(a[1]=='k') kbdAtStart=1;
-            if(a[1]=='o') if(i+1<argc){ i++; shotName=argv[i]; }
-            if(a[1]=='w') if(i+1<argc){ i++; wavOut=fopen(argv[i],"wb"); wavOn=1; }
-            if(a[1]=='S') if(i+1<argc){ i++; char* v=argv[i]; int k=0; int n=0; while(v[k]!=0){ n=n*10+v[k]-'0'; k++; } shotAt=n; }
-            if(a[1]=='t') if(i+1<argc){ i++; typeArg=i; }
-            if(a[1]=='s') if(i+1<argc){ i++; char* v=argv[i]; scale=v[0]-'0'; if(scale<1) scale=1; if(scale>8) scale=8; }
-            if(a[1]=='m') if(i+1<argc){ i++; char* v=argv[i]; mode=v[0]-'0'; if(mode<0) mode=0; if(mode>3) mode=3; }
+            if(a[1]=='o' && i+1<argc){ i++; shotName=argv[i]; }
+            if(a[1]=='w' && i+1<argc){ i++; wavOut=fopen(argv[i],"wb"); wavOn=1; }
+            if(a[1]=='S' && i+1<argc){ i++; char* v=argv[i]; int k=0, n=0; while(v[k]!=0){ n=n*10+v[k]-'0'; k++; } shotAt=n; }
+            if(a[1]=='t' && i+1<argc){ i++; typeArg=i; }
+            if(a[1]=='s' && i+1<argc){ i++; char* v=argv[i]; scale=v[0]-'0'; if(scale<1) scale=1; if(scale>8) scale=8; }
+            if(a[1]=='m' && i+1<argc){ i++; char* v=argv[i]; mode=v[0]-'0'; if(mode<0) mode=0; if(mode>3) mode=3; }
         } else fileArg=i;
     }
     mainScale=scale;
@@ -896,7 +893,7 @@ int main(int argc, pchar* argv){
         else if(e.type=='WDEL' || e.type=='WDST'){
             if(e.w!=mainWin) return 0;
             // the old window of one made anew (which may get the same id)
-            if(e.type=='WDST') if(Time()-remadeAt<1.0) return 0;
+            if(e.type=='WDST' && Time()-remadeAt<1.0) return 0;
             if(quitReq) exit(0);
             quitReq++;
         }
@@ -923,11 +920,9 @@ int main(int argc, pchar* argv){
 #endif
     }
     float next=Time();
-    int typeAt=0;
-    if(typeArg>0) typeAt=120;
+    int typeAt=typeArg>0 ? 120 : 0;
     float benchT=Time();
-    int benchF=0;
-    int pictures=0;           // Present calls since the last -b line
+    int benchF=0, pictures=0; // pictures: Present calls since the last -b line
     while(quit==0){
         Poll();
         HandleEvents();
@@ -939,7 +934,7 @@ int main(int argc, pchar* argv){
         // LOAD "" after the boot (the ROM needs about a second and a half)
         if(autoType>0){
             autoType++;
-            int wait=90; if(model==0) wait=110;
+            int wait=model==0 ? 110 : 90;
             if(autoType>wait){
                 if(model==0) TypeText("j\"\"\n"); else TypeText("\n");
                 autoType=0;
@@ -954,13 +949,11 @@ int main(int argc, pchar* argv){
             int n=0;
             while(n<200){
                 // only the last frame of the batch is drawn
-                int last=0;
-                if(Time()-t0>0.015) last=1;
-                if(n>=199) last=1;
+                int last=Time()-t0>0.015 || n>=199;
                 RunFrame(0,last|MixOn());      // mixing needs the frame before too
                 n++;
                 if(last!=0) break;
-                if(autoType>0){ autoType++; int w=90; if(model==0) w=110; if(autoType>w) break; }
+                if(autoType>0){ autoType++; if(autoType>(model==0 ? 110 : 90)) break; }
             }
             next=Time();
         } else {
@@ -990,15 +983,15 @@ int main(int argc, pchar* argv){
         DrawOverlay();
         Present();
         pictures++;
-        if(typeAt>0) if(frameNo>=typeAt){ TypeText(argv[typeArg]); typeAt=0; printf("typed, queue %d..%d\n",injHead,injTail); }
+        if(typeAt>0 && frameNo>=typeAt){ TypeText(argv[typeArg]); typeAt=0; printf("typed, queue %d..%d\n",injHead,injTail); }
         // -b: emulation speed, every 250 frames (with -f: as fast as it goes)
-        if(bench!=0) if(frameNo-benchF>=250){
+        if(bench!=0 && frameNo-benchF>=250){
             float now=Time();
             float fps=(frameNo-benchF)/(now-benchT);
             printf("frame %d: %.0f frames/s = %.1fx real time, %.0f pictures/s\n",frameNo,fps,fps*frameT/cpuHz,pictures/(now-benchT));
             benchT=now; benchF=frameNo; pictures=0;
         }
-        if(shotAt>0) if(frameNo>=shotAt){
+        if(shotAt>0 && frameNo>=shotAt){
             g.WriteImage(shotName,"png","");
             printf("frame %d: wrote %s\n",frameNo,shotName);
             return 0;

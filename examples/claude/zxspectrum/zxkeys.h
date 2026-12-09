@@ -25,21 +25,31 @@ int kbdLock[40];          // 1 = locked by the right button
 int kbdShown[8];          // the matrix drawn last time (-1 = redraw)
 int kbdMain[40];          // key index in the matrix, in screen order
 
-// legends in screen order (4 rows of 10), one string per kind, '\n'
-// between keys: one literal each (Scinc mislinks repeated global literals).
-// kbdText[kind*40+key] is the parsed legend (Scinc has no 2D arrays).
-char* kbdText[200];
-char* kbdSrc[5]={
-    // the key's own label
-    "1\n2\n3\n4\n5\n6\n7\n8\n9\n0\nQ\nW\nE\nR\nT\nY\nU\nI\nO\nP\nA\nS\nD\nF\nG\nH\nJ\nK\nL\nENTER\nCAPS SHIFT\nZ\nX\nC\nV\nB\nN\nM\nSYMBOL SHIFT\nBREAK SPACE",
-    // the keyword or edit function on the key (white)
-    "EDIT\nCAPS LOCK\nTRUE VID\nINV VID\n<-\nDOWN\nUP\n->\nGRAPHICS\nDELETE\nPLOT\nDRAW\nREM\nRUN\nRAND\nRETURN\nIF\nINPUT\nPOKE\nPRINT\nNEW\nSAVE\nDIM\nFOR\nGOTO\nGOSUB\nLOAD\nLIST\nLET\n\n\nCOPY\nCLEAR\nCONT\nCLS\nBORDER\nNEXT\nPAUSE\n\n",
-    // SYMBOL SHIFT (red, on the key)
-    "!\n@\n#\n$\n%\n&\n'\n(\n)\n_\n<=\n<>\n>=\n<\n>\nAND\nOR\nAT\n;\n\"\nSTOP\nNOT\nSTEP\nTO\nTHEN\n^\n-\n+\n=\n\n\n:\nGBP\n?\n/\n*\n,\n.\n\n",
-    // extended mode (green, above the key)
-    "BLUE\nRED\nMAGENTA\nGREEN\nCYAN\nYELLOW\nWHITE\n\n\nBLACK\nSIN\nCOS\nTAN\nINT\nRND\nSTR$\nCHR$\nCODE\nPEEK\nTAB\nREAD\nRESTORE\nDATA\nSGN\nABS\nSQR\nVAL\nLEN\nUSR\n\n\nLN\nEXP\nLPRINT\nLLIST\nBIN\nINKEY$\nPI\n\n",
-    // extended mode + SYMBOL SHIFT (red, below the key)
-    "DEF FN\nFN\nLINE\nOPEN#\nCLOSE#\nMOVE\nERASE\nPOINT\nCAT\nFORMAT\nASN\nACS\nATN\nVERIFY\nMERGE\n[\n]\nIN\nOUT\n(C)\n~\n|\n\\\n{\n}\nCIRCLE\nVAL$\nSCREEN$\nATTR\n\n\nBEEP\nINK\nPAPER\nFLASH\nBRIGHT\nOVER\nINVERSE\n\n"
+// legends in screen order (4 rows of 10): kbdText[kind][key], the kinds
+// being the key's own label, the keyword or edit function on it (white),
+// SYMBOL SHIFT (red, on the key), extended mode (green, above the key) and
+// extended mode + SYMBOL SHIFT (red, below the key)
+char* kbdText[5][40]={
+    {"1", "2", "3", "4", "5", "6", "7", "8", "9", "0",
+     "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P",
+     "A", "S", "D", "F", "G", "H", "J", "K", "L", "ENTER",
+     "CAPS SHIFT", "Z", "X", "C", "V", "B", "N", "M", "SYMBOL SHIFT", "BREAK SPACE"},
+    {"EDIT", "CAPS LOCK", "TRUE VID", "INV VID", "<-", "DOWN", "UP", "->", "GRAPHICS", "DELETE",
+     "PLOT", "DRAW", "REM", "RUN", "RAND", "RETURN", "IF", "INPUT", "POKE", "PRINT",
+     "NEW", "SAVE", "DIM", "FOR", "GOTO", "GOSUB", "LOAD", "LIST", "LET", "",
+     "", "COPY", "CLEAR", "CONT", "CLS", "BORDER", "NEXT", "PAUSE", "", ""},
+    {"!", "@", "#", "$", "%", "&", "'", "(", ")", "_",
+     "<=", "<>", ">=", "<", ">", "AND", "OR", "AT", ";", "\"",
+     "STOP", "NOT", "STEP", "TO", "THEN", "^", "-", "+", "=", "",
+     "", ":", "GBP", "?", "/", "*", ",", ".", "", ""},
+    {"BLUE", "RED", "MAGENTA", "GREEN", "CYAN", "YELLOW", "WHITE", "", "", "BLACK",
+     "SIN", "COS", "TAN", "INT", "RND", "STR$", "CHR$", "CODE", "PEEK", "TAB",
+     "READ", "RESTORE", "DATA", "SGN", "ABS", "SQR", "VAL", "LEN", "USR", "",
+     "", "LN", "EXP", "LPRINT", "LLIST", "BIN", "INKEY$", "PI", "", ""},
+    {"DEF FN", "FN", "LINE", "OPEN#", "CLOSE#", "MOVE", "ERASE", "POINT", "CAT", "FORMAT",
+     "ASN", "ACS", "ATN", "VERIFY", "MERGE", "[", "]", "IN", "OUT", "(C)",
+     "~", "|", "\\", "{", "}", "CIRCLE", "VAL$", "SCREEN$", "ATTR", "",
+     "", "BEEP", "INK", "PAPER", "FLASH", "BRIGHT", "OVER", "INVERSE", "", ""}
 };
 
 void InitKbd(){
@@ -48,31 +58,14 @@ void InitKbd(){
     for(int i=0;i<40;i++){
         int c=order[i];
         int k=-1;
-        if(c>='A') if(c<='Z') k=letterKey[c-'A'];
-        if(c>='0') if(c<='9') k=digitKey[c-'0'];
+        if(c>='A' && c<='Z') k=letterKey[c-'A'];
+        if(c>='0' && c<='9') k=digitKey[c-'0'];
         if(c=='\n') k=K_ENTER;
         if(c==' ') k=K_SPACE;
         kbdMain[i]=k;
-        kbdLatch[i]=0; kbdLock[i]=0;
     }
     kbdMain[30]=K_CAPS;        // the C and S of the bottom row are the shifts
     kbdMain[38]=K_SYM;
-    for(int t=0;t<5;t++){
-        char* s=kbdSrc[t];
-        int p=0;
-        for(int i=0;i<40;i++){
-            char* q=(char*)malloc(16);
-            kbdText[t*40+i]=q;
-            int n=0;
-            while(s[p]!=0){
-                if(s[p]=='\n') break;
-                if(n<15){ q[n]=s[p]; n++; }
-                p++;
-            }
-            q[n]=0;
-            if(s[p]=='\n') p++;
-        }
-    }
     for(int r=0;r<8;r++) kbdShown[r]=-1;
 }
 
@@ -90,9 +83,8 @@ int KbdY(int i){ return 28+(i/10)*KB_ROWH; }
 // the key (screen order) under x,y, -1 none
 int KbdHit(int x, int y){
     for(int i=0;i<40;i++){
-        int kx=KbdX(i);
-        int ky=KbdY(i);
-        if(x>=kx) if(x<kx+KB_KEYW) if(y>=ky) if(y<ky+KB_KEYH) return i;
+        int kx=KbdX(i), ky=KbdY(i);
+        if(x>=kx && x<kx+KB_KEYW && y>=ky && y<ky+KB_KEYH) return i;
     }
     return -1;
 }
@@ -120,19 +112,17 @@ int kbdCheck=0;
 float kbdCheckAt=0;
 
 void KbdWinMoved(int w, int x, int y){
-    int ox=0;
-    int oy=0;
+    int ox=0, oy=0;
     wsys.GetWindowPos(w,&ox,&oy);
-    if(x==ox) if(y==oy) return;
+    if(x==ox && y==oy) return;
     if(w==mainWin){ mainPosX=x; mainPosY=y; mainPosKnown=1; }
-    if(kbdWin>=0) if(w==kbdWin){ kbdPosX=x; kbdPosY=y; kbdPosKnown=1; }
+    if(kbdWin>=0 && w==kbdWin){ kbdPosX=x; kbdPosY=y; kbdPosKnown=1; }
 }
 
 // puts the keyboard window under the screen (when it opens, and when the
 // main window is made anew at another scale)
 void KbdFollow(){
-    int ox=0;
-    int oy=0;
+    int ox=0, oy=0;
     wsys.GetWindowPos(mainWin,&ox,&oy);
     int mx=ox;               // no move seen: the frame is at 0,0 (or no WM)
     int my=oy;
@@ -161,8 +151,7 @@ void KbdPlace(){
     if(Time()<kbdCheckAt) return;
     kbdCheck=0;
     if(kbdPosKnown==0) return;
-    int dx=kbdWantX-kbdPosX;
-    int dy=kbdWantY-kbdPosY;
+    int dx=kbdWantX-kbdPosX, dy=kbdWantY-kbdPosY;
     if(dx*dx+dy*dy<=8) return;
     kbdSetX+=dx;
     kbdSetY+=dy;
@@ -228,8 +217,7 @@ void DrawKbd(){
         for(int i=0;i<40;i++){
             int k=kbdMain[i];
             int down=(keyRow[k/5]>>(k%5))&1;
-            int x=KbdX(i);
-            int y=KbdY(i);
+            int x=KbdX(i), y=KbdY(i);
             int face=0xff3a3a3e;
             if(down!=0) face=0xffd8a020;
             if(kbdLock[i]!=0) face=0xffc05030;
@@ -237,23 +225,21 @@ void DrawKbd(){
             g.fillrect(x,y,KB_KEYW,KB_KEYH,0xff707074);
             g.fillrect(x+1,y+1,KB_KEYW-2,KB_KEYH-2,face);
             int ink=0xffffffff;
-            if(down!=0) if(kbdLock[i]==0) if(kbdLatch[i]==0) ink=0xff000000;
+            if(down!=0 && kbdLock[i]==0 && kbdLatch[i]==0) ink=0xff000000;
             // green above, red below the key
-            KbdLabel(kbdText[120+i],x-4,y-11,KB_KEYW+8,0xff40c040);
-            KbdLabel(kbdText[160+i],x-4,y+KB_KEYH+2,KB_KEYW+8,0xffe04040);
-            char* m=kbdText[i];
+            KbdLabel(kbdText[3][i],x-4,y-11,KB_KEYW+8,0xff40c040);
+            KbdLabel(kbdText[4][i],x-4,y+KB_KEYH+2,KB_KEYW+8,0xffe04040);
+            char* m=kbdText[0][i];
             if(m[1]==0){
                 stexts(m,x+4,y+2,ink,2);
-                char* sy=kbdText[80+i];
+                char* sy=kbdText[2][i];
                 int n=0; while(sy[n]!=0) n++;
                 stext(sy,x+KB_KEYW-3-n*6,y+3,0xffff5050);
-                KbdLabel(kbdText[40+i],x,y+KB_KEYH-11,KB_KEYW,ink);
+                KbdLabel(kbdText[1][i],x,y+KB_KEYH-11,KB_KEYW,ink);
             } else {
                 // two-word keys: one word a line
-                char a[16];
-                char b[16];
-                int p=0;
-                int n=0;
+                char a[16], b[16];
+                int p=0, n=0;
                 while(m[p]!=0){ if(m[p]==' ') break; a[n]=m[p]; n++; p++; }
                 a[n]=0;
                 n=0;

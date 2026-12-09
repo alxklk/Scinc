@@ -28,7 +28,7 @@ void SetBank(int bank, int src){
 // a snapshot of a 48K needs the 48K; one of a 128K runs on the 128K or the
 // Pentagon (m: 0 48K, 1 128K, 2 Pentagon)
 void SnapModel(int m){
-    if(m==1) if(model==2) return;
+    if(m==1 && model==2) return;
     if(m!=model) SetModel(m);
 }
 
@@ -61,7 +61,7 @@ int LoadSna(){
         zPC=FW(p);
         port7ffd=FB(p+2);
         pagingLocked=(port7ffd>>5)&1;
-        if(betaOk!=0) if(FB(p+3)!=0) trdosIn=1;   // saved inside TR-DOS
+        if(betaOk!=0 && FB(p+3)!=0) trdosIn=1;   // saved inside TR-DOS
         int top=port7ffd&7;
         SetBank(top,27+32768);
         int q=p+4;
@@ -128,8 +128,8 @@ int Unpack(int p, int n, int bank, int len){
     while(o<len){
         if(p>=end) break;
         int v=FB(p);
-        if(v==0xed) if(FB(p+1)==0xed){
-            int cnt=FB(p+2); int x=FB(p+3);
+        if(v==0xed && FB(p+1)==0xed){
+            int cnt=FB(p+2), x=FB(p+3);
             for(int k=0;k<cnt;k++){
                 if(o<len){
                     if(bank>=0) mem[bank*16384+o]=x;
@@ -159,10 +159,10 @@ int LoadZ80(){
         hw=FB(34);
     }
     int m=0;
-    if(ver==2) if(hw>=3) m=1;
-    if(ver==3) if(hw>=4) m=1;
-    if(ver==3) if(hw==9) m=2;    // Pentagon
-    if(m==1) if(hw>=7) if(hw!=12) printf("this .z80 is for another model (%d), trying it as a 128K\n",hw);
+    if(ver==2 && hw>=3) m=1;
+    if(ver==3 && hw>=4) m=1;
+    if(ver==3 && hw==9) m=2;    // Pentagon
+    if(m==1 && hw>=7 && hw!=12) printf("this .z80 is for another model (%d), trying it as a 128K\n",hw);
     SnapModel(m);
     ResetMachine();
     AyReset();
@@ -193,10 +193,10 @@ int LoadZ80(){
     }
     int p=32+hlen;
     while(p+3<=fbLen){
-        int len=FW(p); int page=FB(p+2);
+        int len=FW(p), page=FB(p+2);
         p+=3;
         int bank=-1;
-        if(m==1){ if(page>=3) if(page<=10) bank=page-3; }
+        if(m==1){ if(page>=3 && page<=10) bank=page-3; }
         else {
             if(page==4) bank=2;
             if(page==5) bank=0;

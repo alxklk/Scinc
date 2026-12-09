@@ -835,10 +835,10 @@ void Z80IY(){
 // The interrupt line is held while zT<intEnd.
 void Z80Run(int tEnd){
     while(zT<tEnd){
-        if(zT<intEnd){ if(zIFF1!=0) if(Z80Interrupt()!=0) intEnd=0; }
+        if(zT<intEnd){ if(zIFF1!=0 && Z80Interrupt()!=0) intEnd=0; }
         if(zHalt!=0){
             int lim=tEnd;
-            if(zT<intEnd) if(zIFF1!=0) lim=intEnd;
+            if(zT<intEnd && zIFF1!=0) lim=intEnd;
             int n=(lim-zT+3)>>2; if(n<1) n=1;
             zT+=n*4; zR=(zR+n)&127;
             continue;

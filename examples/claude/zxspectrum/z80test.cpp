@@ -9,7 +9,6 @@
 // the FUSE files are not checked.
 #include <stdio.h>
 
-typedef char* pchar;
 
 int mem[65536];
 int written[65536];
@@ -60,7 +59,7 @@ void ReadState(){
 }
 
 void SetPair(int k, int v){
-    int h=(v>>8)&255; int l=v&255;
+    int h=(v>>8)&255, l=v&255;
     if(k==0){ zA=h; zF=l; } if(k==1){ zB=h; zC=l; } if(k==2){ zD=h; zE=l; }
     if(k==3){ zH=h; zL=l; } if(k==4){ zA2=h; zF2=l; } if(k==5){ zB2=h; zC2=l; }
     if(k==6){ zD2=h; zE2=l; } if(k==7){ zH2=h; zL2=l; } if(k==8){ zXH=h; zXL=l; }
@@ -92,13 +91,13 @@ int GetReg(int k){
 
 char* RNAME[20]={"AF","BC","DE","HL","AF'","BC'","DE'","HL'","IX","IY","SP","PC","WZ","I","R","IFF1","IFF2","IM","halt","T"};
 
-int main(int argc, pchar* argv){
+int main(int argc, char** argv){
     Z80Tables();
     if(argc>1) tf=fopen(argv[1],"r");
     else tf=fopen("z80tests.txt","r");
     if(tf==0){ printf("cannot open the tests file (see fuse_tests.py)\n"); return 1; }
     for(int i=0;i<65536;i++){ mem[i]=0; written[i]=0; expSet[i]=0; }
-    int ntests=0; int nfail=0;
+    int ntests=0, nfail=0;
     while(fgets(name,64,tf)!=0){
         for(int i=0;i<64;i++){ if(name[i]=='\n'){ name[i]=0; break; } }
         Z80Reset();
@@ -112,7 +111,7 @@ int main(int argc, pchar* argv){
         zT=0; intEnd=0; eiAt=-1; zQ=0;
         int nb=ReadInt();
         for(int b=0;b<nb;b++){
-            int a=ReadInt(); int n=ReadInt();
+            int a=ReadInt(), n=ReadInt();
             for(int j=0;j<n;j++){ int v=ReadInt(); int aa=(a+j)&65535; mem[aa]=v;
                 if(written[aa]==0){ written[aa]=1; wlist[nw]=aa; nw++; } }
         }
@@ -133,7 +132,7 @@ int main(int argc, pchar* argv){
         }
         nb=ReadInt();
         for(int b=0;b<nb;b++){
-            int a=ReadInt(); int n=ReadInt();
+            int a=ReadInt(), n=ReadInt();
             for(int j=0;j<n;j++){ int v=ReadInt(); int aa=(a+j)&65535; expMem[aa]=v; expSet[aa]=1;
                 if(written[aa]==0){ written[aa]=1; wlist[nw]=aa; nw++; } }
         }
@@ -151,8 +150,8 @@ int main(int argc, pchar* argv){
         int evBad=0;
         if(ne!=nev) evBad=1;
         for(int e=0;e<ne;e++){
-            int et=ReadInt(); int ek=ReadInt(); int ea=ReadInt();
-            if(e<nev) if(e<256){ if(evT[e]!=et || evK[e]!=ek || evA[e]!=ea) evBad=1; }
+            int et=ReadInt(), ek=ReadInt(), ea=ReadInt();
+            if(e<nev && e<256){ if(evT[e]!=et || evK[e]!=ek || evA[e]!=ea) evBad=1; }
         }
         if(evBad!=0){
             if(bad==0) printf("FAIL %s:", name);

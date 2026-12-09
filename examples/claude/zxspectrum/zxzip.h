@@ -192,7 +192,7 @@ int UnzipBest(){
     int e=fbLen-22;
     int stop=fbLen-22-65535; if(stop<0) stop=0;
     while(e>=stop){
-        if(FB(e)==0x50) if(FB(e+1)==0x4b) if(FB(e+2)==5) if(FB(e+3)==6) break;
+        if(FB(e)==0x50 && FB(e+1)==0x4b && FB(e+2)==5 && FB(e+3)==6) break;
         e--;
     }
     if(e<stop) return 0;

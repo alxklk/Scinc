@@ -223,7 +223,7 @@ void BorderSpan(int o, int x0, int x1, int t0){
 void RenderLine(int y, int tl){
     int o=y*SW;
     int paper=0;
-    if(y>=32) if(y<224) paper=1;
+    if(y>=32 && y<224) paper=1;
     // border: uniform over the line?
     int t0=tl-16;
     while(bIdx<bevN){
@@ -231,7 +231,7 @@ void RenderLine(int y, int tl){
         bCol=bevC[bIdx]; bIdx++;
     }
     int uniform=1;
-    if(bIdx<bevN) if(bevT[bIdx]<tl+144) uniform=0;
+    if(bIdx<bevN && bevT[bIdx]<tl+144) uniform=0;
     if(uniform!=0){
         if(lineB[y]!=bCol){
             lineB[y]=bCol;
@@ -262,13 +262,13 @@ void RenderLine(int y, int tl){
         int b=mem[ba+c];
         int a=mem[aa+c];
         int same=0;
-        if(b==cB[ci+c]) if(a==cA[ci+c]) same=1;
-        if(same!=0) if((a&0x80)!=0) if(flashChanged!=0) same=0;
+        if(b==cB[ci+c] && a==cA[ci+c]) same=1;
+        if(same!=0 && (a&0x80)!=0 && flashChanged!=0) same=0;
         if(same==0){
             cB[ci+c]=b; cA[ci+c]=a;
             int ic=pal[(a&7)|((a>>3)&8)];
             int pc=pal[(a>>3)&15];
-            if((a&0x80)!=0) if(flashPhase!=0){ int t=ic; ic=pc; pc=t; }
+            if((a&0x80)!=0 && flashPhase!=0){ int t=ic; ic=pc; pc=t; }
             if((b&128)!=0) scr[p]=ic; else scr[p]=pc;
             if((b&64)!=0) scr[p+1]=ic; else scr[p+1]=pc;
             if((b&32)!=0) scr[p+2]=ic; else scr[p+2]=pc;
@@ -314,8 +314,8 @@ int PortIn(int port){
         else if(earOut!=0) v=v|0x40;
         return v;
     }
-    if(joyKempston!=0) if((port&0xe0)==0) return kempston;
-    if(mem128!=0) if((port&0xc002)==0xc000) return AyRead();
+    if(joyKempston!=0 && (port&0xe0)==0) return kempston;
+    if(mem128!=0 && (port&0xc002)==0xc000) return AyRead();
     return FloatingBus();
 }
 

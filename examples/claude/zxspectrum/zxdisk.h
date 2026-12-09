@@ -51,7 +51,7 @@ int rotT=0;               // T-states into the disk's turn at the start of the f
 // an instruction fetch that may page the TR-DOS ROM in or out (Z80_M1 in
 // zxmachine.h); only over the 48 BASIC ROM (on the 128K: ROM 1 selected)
 void M1Slow(){
-    if(mem128!=0) if((port7ffd&0x10)==0) return;
+    if(mem128!=0 && (port7ffd&0x10)==0) return;
     if(trdosIn==0){ trdosIn=1; MapPages(); }
     else if(zPC>=16384){ trdosIn=0; MapPages(); }
 }
@@ -103,7 +103,7 @@ void FdcCommand(int c){
             fdcHead+=d;
             fdcTrack=fdcData;
         } else {
-            if(op>=4) if(op<=5) fdcStepDir=1;
+            if(op>=4 && op<=5) fdcStepDir=1;
             if(op>=6) fdcStepDir=-1;
             fdcHead+=fdcStepDir;
             if((c&0x10)!=0) fdcTrack=(fdcTrack+fdcStepDir)&255;
@@ -111,7 +111,7 @@ void FdcCommand(int c){
         if(fdcHead<0) fdcHead=0;
         if(fdcHead>85) fdcHead=85;
         if((c&0x08)!=0) fdcHld=1;
-        if((c&0x04)!=0) if(diskIn==0 || fdcTrack!=fdcHead) fdcErr=0x10;   // verify: seek error
+        if((c&0x04)!=0 && (diskIn==0 || fdcTrack!=fdcHead)) fdcErr=0x10;   // verify: seek error
         FdcDone();
         return;
     }
@@ -185,7 +185,7 @@ void WriteTrackByte(int v){
         return;
     }
     if(wtState==3){
-        if(wtCount<256) if(wtSec>=1) if(wtSec<=16) if(fdcHead<diskCyls) if(fdcSide<diskSides)
+        if(wtCount<256 && wtSec>=1 && wtSec<=16 && fdcHead<diskCyls && fdcSide<diskSides)
             disk[((fdcHead*diskSides+fdcSide)*16+wtSec-1)*256+wtCount]=v;
         wtCount++;
         if(wtCount>=256) wtState=0;
@@ -194,7 +194,7 @@ void WriteTrackByte(int v){
     if(v==0xf5){ wtSync=1; return; }
     if(wtSync!=0){
         if(v==0xfe){ wtState=1; wtCount=0; }
-        if(v==0xfb) if(wtState==2){ wtState=3; wtCount=0; }
+        if(v==0xfb && wtState==2){ wtState=3; wtCount=0; }
     }
     wtSync=0;
 }
@@ -229,7 +229,7 @@ int FdcReadStatus(){
         if(fdcHld!=0) s=s|0x20;
         s=s|fdcErr;
         if(fdcHead==0) s=s|0x04;
-        if(diskIn!=0) if(DiskPos()<14000) s=s|0x02;   // the index hole
+        if(diskIn!=0 && DiskPos()<14000) s=s|0x02;   // the index hole
     } else {
         s=s|fdcErr;
         if(fdcDrq!=0) s=s|0x02;
@@ -319,7 +319,7 @@ int InsertScl(){
         disk[e+15]=tr;
         int dst=(tr*16+sec)*256;
         for(int i=0;i<len*256;i++){
-            if(data+i<fbLen) if(dst+i<DISK_SIZE) disk[dst+i]=FB(data+i);
+            if(data+i<fbLen && dst+i<DISK_SIZE) disk[dst+i]=FB(data+i);
         }
         data+=len*256;
         sec+=len;

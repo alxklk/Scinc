@@ -26,7 +26,7 @@ float SpeakerLevel(){
     float l=0.0;
     if(earOut!=0) l=0.5;
     if(micOut!=0) l=l+0.04;
-    if(tapePlaying!=0) if(tapeLevel!=0) l=l+0.12;
+    if(tapePlaying!=0 && tapeLevel!=0) l=l+0.12;
     return l;
 }
 
@@ -77,7 +77,7 @@ int AyRead(){
         if((ayR[7]&0x40)!=0) return 0xbf&ayR[14];
         return 0xbf;
     }
-    if(aySel==15) if((ayR[7]&0x80)==0) return 0xff;
+    if(aySel==15 && (ayR[7]&0x80)==0) return 0xff;
     return ayR[aySel];
 }
 
@@ -105,7 +105,7 @@ void EnvStep(){
         if((sh&8)==0){ eHold=1; eVol=0; return; }
         if((sh&1)!=0){
             eHold=1;
-            int att=(sh>>2)&1; int alt=(sh>>1)&1;
+            int att=(sh>>2)&1, alt=(sh>>1)&1;
             eVol=0; if((att^alt)!=0) eVol=15;
             return;
         }
@@ -225,6 +225,6 @@ void AudioFrame(int out){
     spkFrame=lev;
     sPos=sPos-ft;
     beN=0; ayEvN=0;
-    if(wavOn!=0) if(n>0) fwrite((void*)sbuf,8,n*2,wavOut);
-    if(send!=0) if(n>0) snd.snd_out_buf(sbuf,n);
+    if(wavOn!=0 && n>0) fwrite((void*)sbuf,8,n*2,wavOut);
+    if(send!=0 && n>0) snd.snd_out_buf(sbuf,n);
 }
