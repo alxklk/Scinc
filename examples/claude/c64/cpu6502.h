@@ -97,9 +97,9 @@ void CpuRun(int cyEnd){
             if(noPoll!=0){ noPoll=0; lo=-0x40000000; }
             // after a taken branch that stayed on its page: one cycle earlier
             if(brPoll==cy) lo=cy-3;
-            if(nmiPend!=0) if(nmiAt<=lo){ nmiPend=0; t=0xfffa; }
+            if(nmiPend!=0 && nmiAt<=lo){ nmiPend=0; t=0xfffa; }
             if(t==0){
-                if(irqLine!=0) if(irqAt<=lo){
+                if(irqLine!=0 && irqAt<=lo){
                     v=fI; if(iDelay!=0) v=iOld;
                     if(v==0) t=0xfffe;
                 }
@@ -115,7 +115,7 @@ void CpuRun(int cyEnd){
                 CPU_WRITES(256+rS,v) rS=(rS-1)&255; ++cy;
                 fI=1;
                 CPU_SYNC
-                if(t==0xfffe) if(nmiPend!=0) if(nmiAt<=cy-HIJACK){ nmiPend=0; t=0xfffa; }
+                if(t==0xfffe && nmiPend!=0 && nmiAt<=cy-HIJACK){ nmiPend=0; t=0xfffa; }
                 CPU_READV(lo,t) ++cy;
                 CPU_READ(hi,t+1) ++cy;
                 rPC=lo|(hi<<8);
@@ -135,7 +135,7 @@ void CpuRun(int cyEnd){
             fI=1;
             t=0xfffe;
             CPU_SYNC
-            if(nmiPend!=0) if(nmiAt<=cy-HIJACK){ nmiPend=0; t=0xfffa; }
+            if(nmiPend!=0 && nmiAt<=cy-HIJACK){ nmiPend=0; t=0xfffa; }
             CPU_READV(lo,t) ++cy;
             CPU_READ(hi,t+1) ++cy;
             rPC=lo|(hi<<8);

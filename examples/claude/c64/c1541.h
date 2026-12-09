@@ -97,7 +97,7 @@ void ViaIrq(int n, int t){
     int bit=1<<n;
     int was=dirqLine;
     if(on!=0) dirqLine=dirqLine|bit; else dirqLine=dirqLine&(~bit);
-    if(was==0) if(dirqLine!=0){ dirqAt=t; dpend=1; }
+    if(was==0 && dirqLine!=0){ dirqAt=t; dpend=1; }
 }
 
 int ViaT1(int n, int t){
@@ -192,7 +192,7 @@ void DiskByte(){
     if(dcy<dSwapUntil) t=0;
     int ready=1;
     if(dWrite!=0){
-        if(t!=0) if(dProtect==0){
+        if(t!=0 && dProtect==0){
             gcr[t*GTRK+dPos]=(vOra[1]|(~vDdra[1]))&255;
             gDirty[t]=1;
         }
@@ -389,7 +389,7 @@ void BusFromDrive(){
     int dt=(o>>1)&1;
     int ck=(o>>3)&1;
     int an=(o>>4)&1;
-    if(dt==drvData) if(ck==drvClk) if(an==drvAtna) return;
+    if(dt==drvData && ck==drvClk && an==drvAtna) return;
     drvData=dt; drvClk=ck; drvAtna=an;
     hI=(hI+1)&7;
     hAt[hI]=dcy; hClk[hI]=ck; hData[hI]=dt; hAtna[hI]=an;
@@ -408,7 +408,7 @@ int ViaRead(int n, int r){
         }
         int in=0x6f;
         if(DiskSyncNow()==0) in=in|0x80;
-        if(dProtect==0) if(dcy>=dSwapUntil) if(gTracks!=0) in=in|0x10;
+        if(dProtect==0 && dcy>=dSwapUntil && gTracks!=0) in=in|0x10;
         vIfr[1]=vIfr[1]&0xe7; ViaIrq(1,dcy);
         return (in&(~vDdrb[1]))|(vOrb[1]&vDdrb[1]);
     }
@@ -574,7 +574,7 @@ void BusFromC64(int pa, int ddr){
     int dat=(o>>5)&1;
     if(drvOn==0){ c64Atn=atn; c64Clk=clk; c64Data=dat; return; }
     int t=DrvTime(cy);
-    if(atn==c64Atn) if(clk==c64Clk) if(dat==c64Data) return;
+    if(atn==c64Atn && clk==c64Clk && dat==c64Data) return;
     if(dSleep!=0){ DrvShift(t-dcy); dSleep=0; }
     dQuiet=0;
     // a write still pending first
@@ -591,7 +591,7 @@ int BusToC64(){
     int t=0;
     if(drvOn!=0){
         t=DrvTime(cy);
-        if(dcy<t) if(dSleep==0) DrvRunTo(t);
+        if(dcy<t && dSleep==0) DrvRunTo(t);
         if(dSleep!=0) DrvSync();
     }
     // the drive's lines now, or as they were at t if it ran past
@@ -608,7 +608,7 @@ int BusToC64(){
         }
     }
     // the C64's own lines as it last wrote them
-    int ca=c64Atn; int cc=c64Clk; int cd=c64Data;
+    int ca=c64Atn, cc=c64Clk, cd=c64Data;
     if(nAt!=DNEVER){ ca=nAtn; cc=nClk; cd=nData; }
     if((cc|ck)!=0) v=v&0xbf;
     if((cd|dt|(ca^an))!=0) v=v&0x7f;

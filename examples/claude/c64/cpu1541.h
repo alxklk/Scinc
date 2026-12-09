@@ -98,9 +98,9 @@ void DrvRun(int cyEnd){
             if(dnoPoll!=0){ dnoPoll=0; lo=-0x40000000; }
             // after a taken branch that stayed on its page: one cycle earlier
             if(dbrPoll==dcy) lo=dcy-3;
-            if(dnmiPend!=0) if(dnmiAt<=lo){ dnmiPend=0; t=0xfffa; }
+            if(dnmiPend!=0 && dnmiAt<=lo){ dnmiPend=0; t=0xfffa; }
             if(t==0){
-                if(dirqLine!=0) if(dirqAt<=lo){
+                if(dirqLine!=0 && dirqAt<=lo){
                     v=dfI; if(diDelay!=0) v=diOld;
                     if(v==0) t=0xfffe;
                 }
@@ -116,7 +116,7 @@ void DrvRun(int cyEnd){
                 DRV_WRITES(256+drS,v) drS=(drS-1)&255; ++dcy;
                 dfI=1;
                 DRV_SYNC
-                if(t==0xfffe) if(dnmiPend!=0) if(dnmiAt<=dcy-dHIJACK){ dnmiPend=0; t=0xfffa; }
+                if(t==0xfffe && dnmiPend!=0 && dnmiAt<=dcy-dHIJACK){ dnmiPend=0; t=0xfffa; }
                 DRV_READV(lo,t) ++dcy;
                 DRV_READ(hi,t+1) ++dcy;
                 drPC=lo|(hi<<8);
@@ -136,7 +136,7 @@ void DrvRun(int cyEnd){
             dfI=1;
             t=0xfffe;
             DRV_SYNC
-            if(dnmiPend!=0) if(dnmiAt<=dcy-dHIJACK){ dnmiPend=0; t=0xfffa; }
+            if(dnmiPend!=0 && dnmiAt<=dcy-dHIJACK){ dnmiPend=0; t=0xfffa; }
             DRV_READV(lo,t) ++dcy;
             DRV_READ(hi,t+1) ++dcy;
             drPC=lo|(hi<<8);

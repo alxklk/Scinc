@@ -68,7 +68,7 @@ int fpBase=0;
 #define CPU_WRITE(a,v) { int wa_=(a); int wv_=(v); if(wa_<2) WrPort(wa_,wv_); else if(wio[wa_>>12]!=0) IoWrite(wa_,wv_); else mem[wa_]=wv_; }
 int TrapLoad();
 int TrapSave();
-#define CPU_TRAP if(rPC>=0xffd5) if(rPC<=0xffd8) if(rmap[15]==O_KERNAL-0xe000){ if(rPC==0xffd5){ if(TrapLoad()!=0) continue; } if(rPC==0xffd8){ if(TrapSave()!=0) continue; } }
+#define CPU_TRAP if(rPC>=0xffd5 && rPC<=0xffd8 && rmap[15]==O_KERNAL-0xe000){ if(rPC==0xffd5){ if(TrapLoad()!=0) continue; } if(rPC==0xffd8){ if(TrapSave()!=0) continue; } }
 
 
 // brings the CIAs up to the current cycle (an NMI may take over a BRK)
@@ -174,7 +174,7 @@ void SetIrqAt(int bit, int on, int t){
     int was=irqLine;
     if(on!=0) irqLine=irqLine|bit; else irqLine=irqLine&(~bit);
     pend=1;
-    if(was==0) if(irqLine!=0) irqAt=t;
+    if(was==0 && irqLine!=0) irqAt=t;
 }
 
 void SetIrq(int bit, int on){ SetIrqAt(bit,on,cy); }
@@ -183,7 +183,7 @@ int nmiLevel=0;           // bits: 1 CIA 2, 2 RESTORE
 void SetNmiAt(int bit, int on, int t){
     int was=nmiLevel;
     if(on!=0) nmiLevel=nmiLevel|bit; else nmiLevel=nmiLevel&(~bit);
-    if(was==0) if(nmiLevel!=0){ nmiPend=1; nmiAt=t; pend=1; }   // edge triggered
+    if(was==0 && nmiLevel!=0){ nmiPend=1; nmiAt=t; pend=1; }   // edge triggered
 }
 
 void SetNmi(int bit, int on){ SetNmiAt(bit,on,cy); }
@@ -245,7 +245,7 @@ void CiaReset(){
 void CiaIrqOutAt(int c, int t){
     int on=0;
     if((cIcr[c]&cMask[c]&31)!=0) on=1;
-    if(on!=0) if(cIrqOn[c]==0) cIrqAt[c]=t+1;
+    if(on!=0 && cIrqOn[c]==0) cIrqAt[c]=t+1;
     cIrqOn[c]=on;
     if(c==0) SetIrqAt(2,on,t+1); else SetNmiAt(1,on,t+1);
 }
@@ -336,15 +336,15 @@ int CiaNext(){
         if((cMask[c]&3)==0) continue;          // nobody listens
         int fa=cLast[c]; if(cHoldA[c]>fa) fa=cHoldA[c];
         int fb=cLast[c]; if(cHoldB[c]>fb) fb=cHoldB[c];
-        if((cCRA[c]&0x21)==1) if((cMask[c]&1)!=0){ int u=fa+cTA[c]+1; if(u<best) best=u; }
-        if((cCRB[c]&0x61)==1) if((cMask[c]&2)!=0){ int u=fb+cTB[c]+1; if(u<best) best=u; }
-        if((cCRB[c]&0x61)==0x41) if((cMask[c]&2)!=0) if((cCRA[c]&0x21)==1){
+        if((cCRA[c]&0x21)==1 && (cMask[c]&1)!=0){ int u=fa+cTA[c]+1; if(u<best) best=u; }
+        if((cCRB[c]&0x61)==1 && (cMask[c]&2)!=0){ int u=fb+cTB[c]+1; if(u<best) best=u; }
+        if((cCRB[c]&0x61)==0x41 && (cMask[c]&2)!=0 && (cCRA[c]&0x21)==1){
             int u=fa+cTA[c]+1+cTB[c]*(cLA[c]+1); if(u<best) best=u;
         }
     }
     // the tape's next edge, when its interrupt is enabled (a program that
     // polls the flag reads it through CiaRead, which plays the tape first)
-    if(tapMotor!=0) if((cMask[0]&16)!=0) if(tapNext<best) best=tapNext;
+    if(tapMotor!=0 && (cMask[0]&16)!=0 && tapNext<best) best=tapNext;
     return best;
 }
 
@@ -378,7 +378,7 @@ void PollSkip(){
     int pc=rPC;
     int per=0;
     int op=CodeAt(pc-3);
-    if(pc==pollPc) if(op==pollOp) per=pollPer;
+    if(pc==pollPc && op==pollOp) per=pollPer;
     if(per==0){
         if(CodeAt(pc-1)!=0xdc) return;
         if(CodeAt(pc-2)!=0x0d) return;
@@ -458,7 +458,7 @@ int KeyCols(int rowsLow){
     int cols=0;
     for(int c=0;c<8;++c)
         for(int r=0;r<8;++r)
-            if(keyDown[c*8+r]!=0) if(((rowsLow>>r)&1)!=0) cols=cols|(1<<c);
+            if(keyDown[c*8+r]!=0 && ((rowsLow>>r)&1)!=0) cols=cols|(1<<c);
     return cols;
 }
 
@@ -466,7 +466,7 @@ int vicBank=0;            // CIA 2 port A bits 0-1, inverted: the VIC's 16K bank
 
 int CiaRead(int c, int r){
     CiaRun(c,cy);
-    if(c==0) if(tapMotor!=0) TapeRun(cy);
+    if(c==0 && tapMotor!=0) TapeRun(cy);
     if(r==0){
         int v=(cPra[c]|(~cDdra[c]))&255;
         if(c==0){
@@ -506,7 +506,7 @@ int CiaRead(int c, int r){
     if(r==5) return cTA[c]>>8;
     if(r==6) return cTB[c]&255;
     if(r==7) return cTB[c]>>8;
-    if(r>=8) if(r<=11){
+    if(r>=8 && r<=11){
         int b=c*4;
         int i=r-8;
         if(r==11){ for(int k=0;k<4;++k) todLatch[b+k]=cTod[b+k]; todLatched[c]=1; }
@@ -519,10 +519,10 @@ int CiaRead(int c, int r){
     if(r==13){
         // bit 7 shows the interrupt output, a cycle after the flag
         int v=cIcr[c]&31;
-        if(cIrqOn[c]!=0) if(cIrqAt[c]<=cy) v=v|0x80;
+        if(cIrqOn[c]!=0 && cIrqAt[c]<=cy) v=v|0x80;
         cIcr[c]=0;
         CiaIrqOut(c);
-        if(v==0) if(c==0) if(tapMotor!=0) if(irqLine==0) if(nmiPend==0) if(noPoll==0) if(iDelay==0) PollSkip();
+        if(v==0 && c==0 && tapMotor!=0 && irqLine==0 && nmiPend==0 && noPoll==0 && iDelay==0) PollSkip();
         return v;
     }
     if(r==14) return cCRA[c]&0xef;
@@ -536,9 +536,9 @@ void CiaWriteRegs(int c, int r, int v);
 void CiaWrite(int c, int r, int v){
     CiaRun(c,cy);
     CiaWriteRegs(c,r,v);
-    if(c==1) if(r==0 || r==2) BusFromC64(cPra[1],cDdra[1]);
+    if(c==1 && (r==0 || r==2)) BusFromC64(cPra[1],cDdra[1]);
     int t=CiaNext();
-    if(t>cy) if(t<cpuEnd) cpuEnd=t;
+    if(t>cy && t<cpuEnd) cpuEnd=t;
 }
 
 void CiaWriteRegs(int c, int r, int v){
@@ -558,11 +558,11 @@ void CiaWriteRegs(int c, int r, int v){
         if((cCRB[c]&1)==0) cTB[c]=cLB[c];
         return;
     }
-    if(r>=8) if(r<=11){
+    if(r>=8 && r<=11){
         int b=c*4;
         int i=r-8;
         if(r==11) v=v&0x9f;
-        if(r!=8) if(r!=11) v=v&0x7f;
+        if(r!=8 && r!=11) v=v&0x7f;
         if(r==8) v=v&15;
         if((cCRB[c]&0x80)!=0) todAlarm[b+i]=v;
         else {
@@ -580,12 +580,12 @@ void CiaWriteRegs(int c, int r, int v){
     }
     if(r==14){
         if((v&0x10)!=0) cTA[c]=cLA[c];          // force load
-        if((v&1)!=0) if((cCRA[c]&1)==0){ cHoldA[c]=cy+2; cTogA[c]=1; }
+        if((v&1)!=0 && (cCRA[c]&1)==0){ cHoldA[c]=cy+2; cTogA[c]=1; }
         cCRA[c]=v&0xef;
         return;
     }
     if((v&0x10)!=0) cTB[c]=cLB[c];
-    if((v&1)!=0) if((cCRB[c]&1)==0){ cHoldB[c]=cy+2; cTogB[c]=1; }
+    if((v&1)!=0 && (cCRB[c]&1)==0){ cHoldB[c]=cy+2; cTogB[c]=1; }
     cCRB[c]=v&0xef;
 }
 
@@ -636,7 +636,7 @@ void CartWrite(int a, int v){
 }
 
 int CartRead(int a){
-    if(cartOn!=0) if(cartType==15) if(a<0xdf00){ cartBank=0; MapMemory(); }
+    if(cartOn!=0 && cartType==15 && a<0xdf00){ cartBank=0; MapMemory(); }
     return 0xff;
 }
 
@@ -645,7 +645,7 @@ void Stall(){
         if(cy<stB[stI]) break;
         ++stI;
     }
-    if(stI<stN) if(cy>=stA[stI]){ cy=stB[stI]; ++stI; }
+    if(stI<stN && cy>=stA[stI]){ cy=stB[stI]; ++stI; }
     stallFrom=1000000;
     if(stI<stN) stallFrom=stA[stI];
 }

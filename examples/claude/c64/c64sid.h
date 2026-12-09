@@ -144,8 +144,8 @@ void SidApply(int r, int v){
         }
         if(k==4){
             int g=v&1;
-            if(g!=0) if((old&1)==0){ vState[voice]=0; }
-            if(g==0) if((old&1)!=0) vState[voice]=2;
+            if(g!=0 && (old&1)==0){ vState[voice]=0; }
+            if(g==0 && (old&1)!=0) vState[voice]=2;
             vGate[voice]=g;
             if((v&8)!=0){ vPh[voice]=0.0; vLfsr[voice]=0x7ffff8; }
         }
@@ -231,7 +231,7 @@ float VoiceWave(int v){
         float t=ph*2.0;
         if(t>1.0) t=2.0-t;
         float s=t*2.0-1.0;
-        if((ctrl&4)!=0) if(vPh[src]>=0.5) s=-s;   // ring modulation
+        if((ctrl&4)!=0 && vPh[src]>=0.5) s=-s;   // ring modulation
         return s;
     }
     if(wav==8) return vNoise[v]/127.5-1.0;
@@ -239,7 +239,7 @@ float VoiceWave(int v){
     // roughly does
     int acc=ph*4095.0;
     int o=4095;
-    if((wav&1)!=0){ int t=acc*2; if(t>4095) t=8191-t; if((ctrl&4)!=0) if(vPh[src]>=0.5) t=4095-t; o=o&t; }
+    if((wav&1)!=0){ int t=acc*2; if(t>4095) t=8191-t; if((ctrl&4)!=0 && vPh[src]>=0.5) t=4095-t; o=o&t; }
     if((wav&2)!=0) o=o&acc;
     if((wav&4)!=0){ int pw=sr_[b+2]|((sr_[b+3]&15)<<8); if(acc<pw) o=0; }
     if((wav&8)!=0) o=o&(vNoise[v]<<4);

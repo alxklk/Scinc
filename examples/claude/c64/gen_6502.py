@@ -28,8 +28,7 @@
 # and CPU_WRITEV(a,v), CPU_WRITEZV(a,v) for a plain variable address and
 # value; they default to CPU_READ and CPU_WRITE(Z).
 # and may define CPU_TRAP, a statement before every opcode fetch (traps).
-# (Statements, not expressions, from when Scinc's ?: could not hold a call;
-# nested ifs, not &&: in Scinc they run faster.)
+# (Statements, not expressions: from when Scinc's ?: could not hold a call.)
 
 import re
 import sys
@@ -243,7 +242,7 @@ def gen(op):
             L.append('fI=1;')
             L.append('t=0xfffe;')
             L.append('CPU_SYNC')
-            L.append('if(nmiPend!=0) if(nmiAt<=cy-HIJACK){ nmiPend=0; t=0xfffa; }')
+            L.append('if(nmiPend!=0 && nmiAt<=cy-HIJACK){ nmiPend=0; t=0xfffa; }')
             L.append(rd('lo', 't'))
             L.append(rd('hi', 't+1'))
             L.append('rPC=lo|(hi<<8);')
@@ -464,9 +463,9 @@ def main():
     w('            if(noPoll!=0){ noPoll=0; lo=-0x40000000; }')
     w('            // after a taken branch that stayed on its page: one cycle earlier')
     w('            if(brPoll==cy) lo=cy-3;')
-    w('            if(nmiPend!=0) if(nmiAt<=lo){ nmiPend=0; t=0xfffa; }')
+    w('            if(nmiPend!=0 && nmiAt<=lo){ nmiPend=0; t=0xfffa; }')
     w('            if(t==0){')
-    w('                if(irqLine!=0) if(irqAt<=lo){')
+    w('                if(irqLine!=0 && irqAt<=lo){')
     w('                    v=fI; if(iDelay!=0) v=iOld;')
     w('                    if(v==0) t=0xfffe;')
     w('                }')
@@ -482,7 +481,7 @@ def main():
     w('                ' + push('v'))
     w('                fI=1;')
     w('                CPU_SYNC')
-    w('                if(t==0xfffe) if(nmiPend!=0) if(nmiAt<=cy-HIJACK){ nmiPend=0; t=0xfffa; }')
+    w('                if(t==0xfffe && nmiPend!=0 && nmiAt<=cy-HIJACK){ nmiPend=0; t=0xfffa; }')
     w('                ' + rd('lo', 't'))
     w('                ' + rd('hi', 't+1'))
     w('                rPC=lo|(hi<<8);')

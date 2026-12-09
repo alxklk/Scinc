@@ -322,7 +322,7 @@ void RunFrame(int audio){
         while(cy<end){
             int t=CiaNext();
             int stop=end;
-            if(t>cy) if(t<stop) stop=t;
+            if(t>cy && t<stop) stop=t;
             CpuRun(stop);
             CiaRun(0,cy);
             CiaRun(1,cy);
