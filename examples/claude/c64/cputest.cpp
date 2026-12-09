@@ -97,14 +97,14 @@ int main(int argc, pchar* argv){
         int nc=ReadInt();
         int isJam=jam;
         for(int i=0;i<nc;i++){
-            int a=ReadInt(); int v=ReadInt(); int w=ReadInt();
+            int a=ReadInt(), v=ReadInt(), w=ReadInt();
             if(isJam==0){
                 if(i>=nbus) bad=bad|128;
                 else if(busA[i]!=a || busV[i]!=v || busW[i]!=w) bad=bad|128;
             }
         }
-        if(isJam==0) if(nbus!=nc) bad=bad|256;
-        if(isJam==0) if(cy!=nc) bad=bad|512;
+        if(isJam==0 && nbus!=nc) bad=bad|256;
+        if(isJam==0 && cy!=nc) bad=bad|512;
         for(int i=0;i<nt;i++) mem[touched[i]]=0;
         for(int i=0;i<nbus;i++) if(i<64) mem[busA[i]]=0;
         total++;

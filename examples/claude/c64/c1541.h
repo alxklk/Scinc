@@ -344,7 +344,7 @@ void GcrDecode(int t){
             if(sec>=D64Secs(t)) sec=-1;
             continue;
         }
-        if(gq[0]==7) if(sec>=0){
+        if(gq[0]==7 && sec>=0){
             dsec[0]=gq[0]; dsec[1]=gq[1]; dsec[2]=gq[2]; dsec[3]=gq[3];
             int ok=1;
             for(int k=1;k<65;++k){
@@ -624,7 +624,7 @@ void DrvFrame(int frameCy){
     DrvShift(-DrvTime(frameCy));
     if(dSleep!=0) return;
     int quiet=0;
-    if(dMotor==0) if(c64Atn==0) if(drPC>=drvIdleLo) if(drPC<=drvIdleHi) quiet=1;
+    if(dMotor==0 && c64Atn==0 && drPC>=drvIdleLo && drPC<=drvIdleHi) quiet=1;
     if(quiet==0){ dQuiet=0; return; }
     ++dQuiet;
     if(dQuiet>=50) dSleep=1;
@@ -659,10 +659,9 @@ void DrvLoadRom(char* name){
 void DrvInit(){
     c64Atn=0; c64Clk=0; c64Data=0; drvClk=0; drvData=0; drvAtna=0;
     nAt=DNEVER; hI=0;
-    for(int i=0;i<8;++i){ hAt[i]=-DNEVER; hClk[i]=0; hData[i]=0; hAtna[i]=0; }
+    for(int i=0;i<8;++i) hAt[i]=-DNEVER;
     dcy=0; dHalf=36; dPos=0; dPrevFF=0; dLatch=0; dProtect=0; dSwapUntil=-DNEVER;
     gTracks=0;
-    for(int t=0;t<43;++t){ gLen[t]=TrackLen(t+1); gDirty[t]=0; }
-    for(int i=0;i<65536;++i) dmem[i]=0;
+    for(int t=0;t<43;++t) gLen[t]=TrackLen(t+1);
     drvRom=0;
 }

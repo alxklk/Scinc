@@ -90,7 +90,7 @@ void MapMemory(){
     for(int p=0;p<16;++p){ rmap[p]=0; rio[p]=0; wio[p]=0; }
     fpPage=-1;
     int ultimax=0;
-    if(game==0) if(exrom==1) ultimax=1;
+    if(game==0 && exrom==1) ultimax=1;
     if(ultimax!=0){
         // Ultimax: ROML at $8000, ROMH at $E000, I/O, and only 4K of RAM
         // (the rest reads as RAM here: nothing else is there to read)
@@ -109,7 +109,7 @@ void MapMemory(){
         }
     }
     // ROML at $8000 (8K and 16K cartridges)
-    if(exrom==0) if(lo!=0) if(hi!=0) if(cartLo[cartBank]>=0){
+    if(exrom==0 && lo!=0 && hi!=0 && cartLo[cartBank]>=0){
         rmap[8]=cartLo[cartBank]-0x8000; rmap[9]=cartLo[cartBank]-0x8000;
     }
     // KERNAL
@@ -117,7 +117,7 @@ void MapMemory(){
     // I/O or the character ROM at $D000
     int io=0;
     if(lo!=0 || hi!=0) io=1;
-    if(exrom==0) if(game==0) if(hi==0) if(lo!=0) io=1;
+    if(exrom==0 && game==0 && hi==0 && lo!=0) io=1;
     if(io!=0){
         if(ch!=0){ rio[13]=1; wio[13]=1; rmap[13]=-1; }
         else rmap[13]=O_CHAR-0xd000;
@@ -439,7 +439,7 @@ void TodFrame(){
             cTod[b+1]=Bcd(s);
         }
         cTod[b]=Bcd(t);
-        if(cTod[b]==todAlarm[b]) if(cTod[b+1]==todAlarm[b+1]) if(cTod[b+2]==todAlarm[b+2]) if(cTod[b+3]==todAlarm[b+3]) CiaFlag(c,4,cy);
+        if(cTod[b]==todAlarm[b] && cTod[b+1]==todAlarm[b+1] && cTod[b+2]==todAlarm[b+2] && cTod[b+3]==todAlarm[b+3]) CiaFlag(c,4,cy);
     }
 }
 
@@ -694,7 +694,7 @@ void ClearRam(){
 void ResetMachine(){
     portDir=0x2f; portData=0x37; portLast=0xff;
     cartBank=0;
-    if(cartOn!=0) if(cartType==19){ cartExrom=0; cartGame=1; }
+    if(cartOn!=0 && cartType==19){ cartExrom=0; cartGame=1; }
     MapMemory();
     mem[0]=PortRead(0); mem[1]=PortRead(1);
     CiaReset();
@@ -710,11 +710,8 @@ void ResetMachine(){
 }
 
 void InitMachine(){
-    for(int p=0;p<16;++p){ rmap[p]=0; rio[p]=0; wio[p]=0; }
     fpPage=-1;
     for(int i=0;i<64;++i){ cartLo[i]=-1; cartHi[i]=-1; }
-    for(int i=0;i<610304;++i) mem[i]=0;
-    for(int i=0;i<8;++i){ stA[i]=0; stB[i]=0; }
     CpuClear();
     ClearRam();
 }

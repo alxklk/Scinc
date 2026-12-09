@@ -64,8 +64,6 @@ Graph g;
 #include "../net/http.h"
 #endif
 
-typedef char* pchar;
-
 // ---- keyboard ---------------------------------------------------------------------
 // The matrix as CIA 1 scans it: key = column*8 + row. Lower case letters
 // stand for the keys that type nothing: d DEL, r RETURN, x CRSR RIGHT,
@@ -89,7 +87,7 @@ char* keyMap="drxgabcy3WA4ZSEl5RD6CFTX7YG8BHUV9IJ0MKON+PL-.:@,p*;hs=u/1kt2 mQq";
 #define K_STOP 63
 
 int KeyOf(int c){
-    for(int i=0;i<64;++i){ int k=keyMap[i]; if(k==c) return i; }
+    for(int i=0;i<64;++i) if(keyMap[i]==c) return i;
     return -1;
 }
 
@@ -100,21 +98,12 @@ int shiftDown=0;
 
 // injected key chords (typed text, pasted text): key1 + (key2+1)*64
 int injQ[1024];
-int injHead=0;
-int injTail=0;
-int injFrames=0;
-int injCur=-1;
+int injHead=0, injTail=0, injFrames=0, injCur=-1;
 
 int joyMode=0;            // 0 port 2, 1 port 1, 2 cursor keys
 
-void InitKeys(){
-    for(int i=0;i<32;++i){ held[i]=0; heldShiftDigit[i]=0; }
-}
-
 void Press(int k){
-    if(k<0) return;
-    if(k>63) return;
-    keyDown[k]=1;
+    if(k>=0 && k<=63) keyDown[k]=1;
 }
 
 void Inject(int k1, int k2){
@@ -126,16 +115,16 @@ void Inject(int k1, int k2){
 
 // a typed character as a key and maybe SHIFT; 0 if the C64 has no key for it
 int ChordOf(int c){
-    if(c>='a') if(c<='z') c=c-32;
-    if(c>='A') if(c<='Z'){ Inject(KeyOf(c),-1); return 1; }
-    if(c>='0') if(c<='9'){ Inject(KeyOf(c),-1); return 1; }
+    if(c>='a' && c<='z') c=c-32;
+    if(c>='A' && c<='Z'){ Inject(KeyOf(c),-1); return 1; }
+    if(c>='0' && c<='9'){ Inject(KeyOf(c),-1); return 1; }
     if(c==' '){ Inject(K_SPACE,-1); return 1; }
     if(c=='\n'){ Inject(K_RETURN,-1); return 1; }
     char* sh="!\"#$%&'()<>?[]";
     char* on="123456789,./:;";
-    for(int i=0;i<14;++i){ int s=sh[i]; if(s==c){ int o=on[i]; Inject(KeyOf(o),K_LSHIFT); return 1; } }
+    for(int i=0;i<14;++i) if(sh[i]==c){ Inject(KeyOf(on[i]),K_LSHIFT); return 1; }
     char* di="+-.:@,*;=/";
-    for(int i=0;i<10;++i){ int s=di[i]; if(s==c){ Inject(KeyOf(c),-1); return 1; } }
+    for(int i=0;i<10;++i) if(di[i]==c){ Inject(KeyOf(c),-1); return 1; }
     if(c=='^'){ Inject(KeyOf('u'),-1); return 1; }
     if(c=='_'){ Inject(KeyOf('k'),-1); return 1; }
     if(c=='\\'){ Inject(KeyOf('p'),-1); return 1; }
@@ -147,13 +136,10 @@ void TypeText(char* s){
     int i=0;
     while(s[i]!=0){
         int c=s[i];
-        if(c=='~') if(s[i+1]>='1') if(s[i+1]<='8'){
+        if(c=='~' && s[i+1]>='1' && s[i+1]<='8'){
             int f=s[i+1]-'1';
-            int fk=K_F1;
-            if(f>=2) fk=K_F3;
-            if(f>=4) fk=K_F5;
-            if(f>=6) fk=K_F7;
-            if((f&1)!=0) Inject(fk,K_LSHIFT); else Inject(fk,-1);
+            int fk=f>=6 ? K_F7 : f>=4 ? K_F5 : f>=2 ? K_F3 : K_F1;
+            Inject(fk,(f&1)!=0 ? K_LSHIFT : -1);
             i=i+2;
             continue;
         }
@@ -167,8 +153,7 @@ void HostKeyDown(int code){
     for(int i=0;i<heldN;++i) if(held[i]==code) return;
     if(heldN>=32) return;
     held[heldN]=code;
-    heldShiftDigit[heldN]=0;
-    if(code>='0') if(code<='9') if(shiftDown!=0) heldShiftDigit[heldN]=1;
+    heldShiftDigit[heldN]=code>='0' && code<='9' && shiftDown!=0;
     ++heldN;
 }
 
@@ -194,7 +179,7 @@ void JoyDir(int d){
     }
     int b=1<<d;
     if(d==4) b=16;
-    if(joyMode==0) joy2=joy2|b; else joy1=joy1|b;
+    if(joyMode==0) joy2|=b; else joy1|=b;
 }
 
 // the matrix for the next frame from the held keys and the injected chord
@@ -206,9 +191,9 @@ void BuildKeys(){
         injFrames--;
         // held for the first frames, then released (the KERNAL scans 60
         // times a second and needs to see the key go up)
-        if(injCur>=0) if(injFrames>=2){ Press(injCur&63); Press((injCur>>6)-1); inj=1; }
+        if(injCur>=0 && injFrames>=2){ Press(injCur&63); Press((injCur>>6)-1); inj=1; }
     }
-    if(injFrames==0) if(injHead!=injTail){
+    if(injFrames==0 && injHead!=injTail){
         injCur=injQ[injHead]; injHead=(injHead+1)&1023;
         injFrames=5;
         if((injCur&63)==K_RETURN) injFrames=8;
@@ -218,8 +203,8 @@ void BuildKeys(){
         int c=held[i];
         if(c==3004 || c==3005){ shiftDown=1; if(inj==0) Press(K_LSHIFT); }
         if(c==3000 || c==3001) Press(K_CTRL);
-        if(c>='a') if(c<='z') Press(KeyOf(c-32));
-        if(c>='0') if(c<='9') if(heldShiftDigit[i]==0) Press(KeyOf(c));
+        if(c>='a' && c<='z') Press(KeyOf(c-32));
+        if(c>='0' && c<='9' && heldShiftDigit[i]==0) Press(KeyOf(c));
         if(c==' ') Press(K_SPACE);
         if(c==4013) Press(K_RETURN);
         if(c==4008) Press(K_DEL);
@@ -259,29 +244,43 @@ void Osd(char* s){
     printf("%s\n",osdMsg);
 }
 
+// the help's lines; "" is a gap
+#ifdef C64_DROP
+#define HELP_N 17
+#else
+#define HELP_N 15
+#endif
+char* helpText[HELP_N]={
+    "F1-F8 C64 F keys    Esc RUN/STOP   Tab C=",
+    "Bksp DEL  Ins INST  Home CLR/HOME",
+    "Del RESTORE   Ctrl CTRL   Shift SHIFT",
+    "Arrows+Alt joystick    End: port 2/1/cursor", "",
+    "F9  this help     Shift+F9 drawing backend",
+    "F10 open a file   F11 reset, rewind the tape",
+    "Shift+F10 change the disk (the zip's next)",
+    "Shift+F11 reset and remove the cartridge",
+    "F12 turbo         Shift+F12 sound on/off",
+    "PgUp/PgDn window scale", "",
+    "files: .prg .t64 .d64 .tap .crt .zip",
+    "LOAD\"$\",8 lists the disk, LOAD\"NAME\",8 loads",
+    "SAVE\"NAME\",8 writes name.prg here",
+#ifdef C64_DROP
+    "drop files or links here; Ctrl+V or",
+    "Shift+Ins pastes a link, a path or text",
+#endif
+};
+
 void DrawHelp(){
     g.Rect(24,14,336,244,0xe0101030);
-    int x=32; int y=20; int c=0xffd0d0d0;
+    int x=32, y=20;
     stext("COMMODORE 64 IN SCINC",x,y,0xffffff60); y+=16;
-    stext("F1-F8 C64 F keys    Esc RUN/STOP   Tab C=",x,y,c); y+=12;
-    stext("Bksp DEL  Ins INST  Home CLR/HOME",x,y,c); y+=12;
-    stext("Del RESTORE   Ctrl CTRL   Shift SHIFT",x,y,c); y+=12;
-    stext("Arrows+Alt joystick    End: port 2/1/cursor",x,y,c); y+=16;
-    stext("F9  this help     Shift+F9 drawing backend",x,y,c); y+=12;
-    stext("F10 open a file   F11 reset, rewind the tape",x,y,c); y+=12;
-    stext("Shift+F10 change the disk (the zip's next)",x,y,c); y+=12;
-    stext("Shift+F11 reset and remove the cartridge",x,y,c); y+=12;
-    stext("F12 turbo         Shift+F12 sound on/off",x,y,c); y+=12;
-    stext("PgUp/PgDn window scale",x,y,c); y+=16;
-    stext("files: .prg .t64 .d64 .tap .crt .zip",x,y,c); y+=12;
-    stext("LOAD\"$\",8 lists the disk, LOAD\"NAME\",8 loads",x,y,c); y+=12;
-    stext("SAVE\"NAME\",8 writes name.prg here",x,y,c); y+=12;
-#ifdef C64_DROP
-    stext("drop files or links here; Ctrl+V or",x,y,c); y+=12;
-    stext("Shift+Ins pastes a link, a path or text",x,y,c); y+=12;
-#endif
-    if(openRoms!=0){ stext("ROMs: MEGA65 Open ROMs (BASIC is partial)",x,y,0xffa0a0ff); y+=12; }
-    else { stext("ROMs: the original Commodore ROMs",x,y,0xffa0a0ff); y+=12; }
+    for(int i=0;i<HELP_N;++i){
+        char* s=helpText[i];
+        if(s[0]==0) y+=4;
+        else { stext(s,x,y,0xffd0d0d0); y+=12; }
+    }
+    stext(openRoms!=0 ? "ROMs: MEGA65 Open ROMs (BASIC is partial)" : "ROMs: the original Commodore ROMs",x,y,0xffa0a0ff);
+    y+=12;
     if(drvOn!=0) stext("1541 drive emulated (roms/1541.rom)",x,y,0xffa0a0ff);
     else if(drvRom!=0) stext("1541 drive off (-d)",x,y,0xffa0a0ff);
     else stext("no 1541: roms/1541.rom isn't there",x,y,0xffa0a0ff);
@@ -316,8 +315,7 @@ void RunFrame(int audio){
     float rt0=Time();
     BuildKeys();
     // while a tape loads, 1 frame in 8 is drawn (more aren't shown)
-    vicSkip=0;
-    if(TapeBusy()!=0) if((frameNo&7)!=0) vicSkip=1;
+    vicSkip=TapeBusy()!=0 && (frameNo&7)!=0;
     for(int l=0;l<LINES;++l){
         VicLineStart(l);
         int end=(l+1)*LINECY;
@@ -358,8 +356,8 @@ int EndsWith(char* s, char* e){
     int m=0; while(e[m]!=0) ++m;
     if(m>n) return 0;
     for(int i=0;i<m;++i){
-        int a=s[n-m+i]; int b=e[i];
-        if(a>='A') if(a<='Z') a=a+32;
+        int a=s[n-m+i], b=e[i];
+        if(a>='A' && a<='Z') a=a+32;
         if(a!=b) return 0;
     }
     return 1;
@@ -385,14 +383,13 @@ int FileKind(char* name){
     if(EndsWith(name,".crt")!=0) return 4;
     if(EndsWith(name,".tap")!=0) return 6;
     if(IsZip()!=0) return 5;
-    if(fbLen>=64) if(FB(0)=='C') if(FB(1)=='6') if(FB(2)=='4'){
-        if(FB(3)==' ') if(FB(4)=='C') if(FB(5)=='A') return 4;
-        if(FB(3)=='-') if(FB(4)=='T') if(FB(5)=='A') return 6;
+    if(fbLen>=64 && FB(0)=='C' && FB(1)=='6' && FB(2)=='4'){
+        if(FB(3)==' ' && FB(4)=='C' && FB(5)=='A') return 4;
+        if(FB(3)=='-' && FB(4)=='T' && FB(5)=='A') return 6;
         return 2;
     }
     if(fbLen==174848 || fbLen==175531 || fbLen==196608 || fbLen==197376) return 3;
-    if(fbLen>2) if(fbLen<=65538) return 1;
-    return 0;
+    return fbLen>2 && fbLen<=65538;
 }
 
 // a zip that was opened, kept for Shift+F10 (its next disk)
@@ -470,7 +467,7 @@ int OpenBuffer(char* name){
     }
     if(kind==6 || (kind>=1 && kind<=3)){
         Insert(kind,name);
-        if(kind==6) if(TapeOk()==0){ media=0; tapIn=0; Osd("not a C64 tape file"); return 0; }
+        if(kind==6 && TapeOk()==0){ media=0; tapIn=0; Osd("not a C64 tape file"); return 0; }
         Eject();
         // power on afresh: with RAM kept, the last session's READY. on the
         // screen would start the program while the KERNAL still boots
@@ -505,22 +502,19 @@ char dlMsg[96];
 
 // the file name at the end of a URL's path, %xx decoded ("download" if none)
 void UrlFileName(char* url, char* out){
-    int start=0;
-    int end=0;
+    int start=0, end=0;
     while(url[end]!=0){
         int c=url[end];
         if(c=='?' || c=='#') break;
         if(c=='/') start=end+1;
         ++end;
     }
-    int n=0;
-    int i=start;
+    int n=0, i=start;
     while(i<end){
         if(n>=250) break;
         int c=url[i];
-        if(c=='%') if(i+2<end){
-            int h=0;
-            int ok=1;
+        if(c=='%' && i+2<end){
+            int h=0, ok=1;
             for(int k=1;k<3;++k){
                 int d=url[i+k];
                 if(d>='0' && d<='9') h=h*16+d-'0';
@@ -566,7 +560,7 @@ void PollDownload(){
     }
     // a network error (in a page also: the site does not allow downloads
     // from other pages): once more through the page's own server
-    if(st<0) if(dlProxied==0){
+    if(st<0 && dlProxied==0){
         char via[2300];
         if(DropProxyUrl(dlUrl,via,2300)>0){
             HttpFree(dlId);
@@ -582,9 +576,8 @@ void PollDownload(){
 }
 
 int LooksLikeUrl(char* s){
-    if(s[0]=='h') if(s[1]=='t') if(s[2]=='t') if(s[3]=='p') return 1;
-    if(s[0]=='f') if(s[1]=='t') if(s[2]=='p') if(s[3]==':') return 1;
-    return 0;
+    return s[0]=='h' && s[1]=='t' && s[2]=='t' && s[3]=='p'
+        || s[0]=='f' && s[1]=='t' && s[2]=='p' && s[3]==':';
 }
 
 void PollDrops(){
@@ -631,9 +624,7 @@ void PromptKey(int c){
 }
 
 void PromptChar(int c){
-    if(c<32) return;
-    if(c>126) return;
-    if(promptLen<198){ promptBuf[promptLen]=c; ++promptLen; promptBuf[promptLen]=0; }
+    if(c>=32 && c<=126 && promptLen<198){ promptBuf[promptLen]=c; ++promptLen; promptBuf[promptLen]=0; }
 }
 
 void DrawPrompt(){
@@ -661,12 +652,10 @@ void DrawPrompt(){
 // and the zoom buttons above the screen scale.
 int mainScale=2;
 int mainMode=1;           // CreateWindow's mode: the drawing backend
-int mainPosX=0;           // the window frame's position, from its moves
-int mainPosY=0;
+int mainPosX=0, mainPosY=0;   // the window frame's position, from its moves
 int mainPosKnown=0;
 float remadeAt=-10;
-int resizeW=0;
-int resizeH=0;
+int resizeW=0, resizeH=0;
 float resizeAt=0;
 
 void ModeName(int mode, char* out){
@@ -678,22 +667,18 @@ void ModeName(int mode, char* out){
 
 void WinMoved(int w, int x, int y){
     if(w!=mainWin) return;
-    int ox=0;
-    int oy=0;
+    int ox=0, oy=0;
     wsys.GetWindowPos(w,&ox,&oy);
-    if(x==ox) if(y==oy) return;
+    if(x==ox && y==oy) return;
     mainPosX=x; mainPosY=y; mainPosKnown=1;
 }
 
 void RemakeMain(int scale, int mode){
     if(scale<1) scale=1;
     if(scale>8) scale=8;
-    int ox=0;
-    int oy=0;
+    int ox=0, oy=0;
     wsys.GetWindowPos(mainWin,&ox,&oy);
-    int px=ox;
-    int py=oy;
-    if(mainPosKnown!=0){ px=mainPosX; py=mainPosY; }
+    int px=mainPosKnown!=0 ? mainPosX : ox, py=mainPosKnown!=0 ? mainPosY : oy;
     remadeAt=Time();
     wsys.DeleteWindow(mainWin);
     mainWin=wsys.CreateWindow(SW,SH,scale,scale,mode);
@@ -729,7 +714,7 @@ void NextMode(){
 void MainResized(int w, int h){
 #ifndef __JS__
     if(w<=0 || h<=0) return;
-    if(w==SW*mainScale) if(h==SH*mainScale){ resizeW=0; return; }
+    if(w==SW*mainScale && h==SH*mainScale){ resizeW=0; return; }
     if(Time()-remadeAt<1.0) return;
     resizeW=w; resizeH=h;
     resizeAt=Time()+0.4;
@@ -739,9 +724,8 @@ void MainResized(int w, int h){
 void CheckResize(){
     if(resizeW==0) return;
     if(Time()<resizeAt) return;
-    int sx=resizeW/SW;
-    int sy=resizeH/SH;
-    int s=sx; if(sy<s) s=sy;
+    int sx=resizeW/SW, sy=resizeH/SH;
+    int s=sy<sx ? sy : sx;
     if(s<1) s=1;
     if(s>8) s=8;
     resizeW=0;
@@ -765,8 +749,8 @@ void FKey(int f){
         else { FullReset(); Osd("reset"); }
     }
     if(f==12){
-        if(shiftDown!=0){ soundOn=1-soundOn; if(soundOn!=0) Osd("sound on"); else Osd("sound off"); }
-        else { turbo=1-turbo; if(turbo!=0) Osd("turbo on"); else Osd("turbo off"); }
+        if(shiftDown!=0){ soundOn=1-soundOn; Osd(soundOn!=0 ? "sound on" : "sound off"); }
+        else { turbo=1-turbo; Osd(turbo!=0 ? "turbo on" : "turbo off"); }
     }
 }
 
@@ -791,8 +775,8 @@ void HandleEvents(){
             // DropPoll; F10 there opens the browser's file picker.
             int ctrl=0;
             for(int i=0;i<heldN;++i) if(held[i]==3000 || held[i]==3001) ctrl=1;
-            if(c==4012) if(shiftDown!=0){ DropPaste(); continue; }
-            if(c=='v') if(ctrl!=0){
+            if(c==4012 && shiftDown!=0){ DropPaste(); continue; }
+            if(c=='v' && ctrl!=0){
 #ifndef __JS__
                 DropPaste();
 #endif
@@ -817,8 +801,8 @@ void HandleEvents(){
                 continue;
             }
             if(c==4011){ SetNmi(2,1); continue; }     // Delete: RESTORE
-            if(c>=2009) if(c<=2012){ FKey(c-2000); continue; }
-            if(showHelp!=0) if(c==1000){ showHelp=0; continue; }
+            if(c>=2009 && c<=2012){ FKey(c-2000); continue; }
+            if(showHelp!=0 && c==1000){ showHelp=0; continue; }
             if(c==3004 || c==3005) shiftDown=1;
             HostKeyDown(c);
         } else if(ev.type=='KBUP'){
@@ -827,30 +811,16 @@ void HandleEvents(){
         } else if(ev.type=='CHAR'){
             // symbols: typed as the C64 types them (letters and digits are keys)
             int c=ev.x;
-            int plain=0;
-            if(c>='a') if(c<='z') plain=1;
-            if(c>='A') if(c<='Z') plain=1;
-            if(c>='0') if(c<='9') plain=1;
-            if(c==' ') plain=1;
-            if(plain==0) ChordOf(c);
+            if(!((c>='a' && c<='z') || (c>='A' && c<='Z') || (c>='0' && c<='9') || c==' ')) ChordOf(c);
         }
     }
 }
 
-int main(int argc, pchar* argv){
-    int scale=2;
-    int mode=1;
-    int fileArg=0;
-    int shotAt=0;
-    int typeArg=0;
-    int bench=0;
-    int forceOpen=0;
-    int noDrive=0;
-    int verbose=0;
-    int typeFrame=150;
+int main(int argc, char** argv){
+    int scale=2, mode=1, fileArg=0, shotAt=0, typeArg=0, typeFrame=150;
+    int bench=0, forceOpen=0, noDrive=0, verbose=0;
     int diskAt[8];
-    int diskN=0;
-    int diskI=0;
+    int diskN=0, diskI=0;
     char* shotName="c64shot.png";
     for(int i=1;i<argc;++i){
         char* a=argv[i];
@@ -864,16 +834,16 @@ int main(int argc, pchar* argv){
             if(a[1]=='d') noDrive=1;
             if(a[1]=='D') drvLoads=1;
             if(a[1]=='v') verbose=1;
-            if(a[1]=='o') if(i+1<argc){ ++i; shotName=argv[i]; }
-            if(a[1]=='w') if(i+1<argc){ ++i; wavOut=fopen(argv[i],"wb"); wavOn=1; }
-            if(a[1]=='S') if(i+1<argc){ ++i; char* v=argv[i]; int k=0; int n=0; while(v[k]!=0){ n=n*10+v[k]-'0'; ++k; } shotAt=n; }
-            if(a[1]=='t') if(i+1<argc){ ++i; typeArg=i; }
+            if(a[1]=='o' && i+1<argc){ ++i; shotName=argv[i]; }
+            if(a[1]=='w' && i+1<argc){ ++i; wavOut=fopen(argv[i],"wb"); wavOn=1; }
+            if(a[1]=='S' && i+1<argc){ ++i; char* v=argv[i]; int k=0, n=0; while(v[k]!=0){ n=n*10+v[k]-'0'; ++k; } shotAt=n; }
+            if(a[1]=='t' && i+1<argc){ ++i; typeArg=i; }
             // -x N,M,...: the next disk at frames N, M... (Shift+F10, for tests)
-            if(a[1]=='x') if(i+1<argc){ ++i; char* v=argv[i]; int k=0; int n=0;
+            if(a[1]=='x' && i+1<argc){ ++i; char* v=argv[i]; int k=0, n=0;
                 while(1){ if(v[k]>='0' && v[k]<='9') n=n*10+v[k]-'0'; else { if(diskN<8){ diskAt[diskN]=n; ++diskN; } n=0; if(v[k]==0) break; } ++k; } }
-            if(a[1]=='T') if(i+1<argc){ ++i; char* v=argv[i]; int k=0; int n=0; while(v[k]!=0){ n=n*10+v[k]-'0'; ++k; } typeFrame=n; }
-            if(a[1]=='s') if(i+1<argc){ ++i; char* v=argv[i]; scale=v[0]-'0'; if(scale<1) scale=1; if(scale>8) scale=8; }
-            if(a[1]=='m') if(i+1<argc){ ++i; char* v=argv[i]; mode=v[0]-'0'; if(mode<0) mode=0; if(mode>3) mode=3; }
+            if(a[1]=='T' && i+1<argc){ ++i; char* v=argv[i]; int k=0, n=0; while(v[k]!=0){ n=n*10+v[k]-'0'; ++k; } typeFrame=n; }
+            if(a[1]=='s' && i+1<argc){ ++i; char* v=argv[i]; scale=v[0]-'0'; if(scale<1) scale=1; if(scale>8) scale=8; }
+            if(a[1]=='m' && i+1<argc){ ++i; char* v=argv[i]; mode=v[0]-'0'; if(mode<0) mode=0; if(mode>3) mode=3; }
         } else fileArg=i;
     }
     mainScale=scale;
@@ -886,7 +856,7 @@ int main(int argc, pchar* argv){
     InitMachine();
     DrvInit();
     DrvLoadRom("roms/1541.rom");
-    if(drvRom!=0) if(noDrive==0) drvOn=1;
+    if(drvRom!=0 && noDrive==0) drvOn=1;
     int ok=0;
     if(forceOpen==0) ok=LoadRoms();
     if(forceOpen!=0 || ok==0){
@@ -897,7 +867,6 @@ int main(int argc, pchar* argv){
     }
     if(ok==0){ printf("cannot read the ROMs: run from the c64 folder\n"); return 1; }
     InitScreen();
-    InitKeys();
     SidReset();
     imgLen=0;
     // closing the window: ws.h's handler, which asks once
@@ -919,15 +888,12 @@ int main(int argc, pchar* argv){
 #endif
     }
     float next=Time();
-    int typeAt=0;
-    if(typeArg>0) typeAt=typeFrame;
+    int typeAt=typeArg>0 ? typeFrame : 0;
     float benchT=Time();
     int benchF=0;
-    int tapeWas=0;
-    int tapeStop=0;
-    int pictures=0;
+    int tapeWas=0, tapeStop=0, pictures=0;
     while(quit==0){
-        if(diskI<diskN) if(frameNo>=diskAt[diskI]){ ++diskI; if(NextDisk()==0) Osd("no other disk"); }
+        if(diskI<diskN && frameNo>=diskAt[diskI]){ ++diskI; if(NextDisk()==0) Osd("no other disk"); }
         Poll();
         HandleEvents();
         CheckResize();
@@ -935,8 +901,7 @@ int main(int argc, pchar* argv){
         PollDrops();
 #endif
         snd.Poll();
-        int fast=turbo;
-        if(autoStart>0) fast=1;
+        int fast=turbo!=0 || autoStart>0;
         if(TapeBusy()!=0){
             // a tape plays as fast as the emulator runs, and so do the
             // first 50 frames after the motor stops (loaders often stop it
@@ -959,10 +924,8 @@ int main(int argc, pchar* argv){
             while(n<200){
                 RunFrame(0);
                 ++n;
-                if(Time()-t0>0.015) break;
-                if(shotAt>0) if(frameNo>=shotAt) break;
-                if(typeAt>0) if(frameNo>=typeAt) break;
-                if(diskI<diskN) if(frameNo>=diskAt[diskI]) break;
+                if(Time()-t0>0.015 || (shotAt>0 && frameNo>=shotAt) || (typeAt>0 && frameNo>=typeAt)
+                    || (diskI<diskN && frameNo>=diskAt[diskI])) break;
             }
             next=Time();
         } else {
@@ -987,15 +950,15 @@ int main(int argc, pchar* argv){
         DrawOverlay();
         Present();
         ++pictures;
-        if(typeAt>0) if(frameNo>=typeAt){ TypeText(argv[typeArg]); typeAt=0; }
-        if(bench!=0) if(frameNo-benchF>=250){
+        if(typeAt>0 && frameNo>=typeAt){ TypeText(argv[typeArg]); typeAt=0; }
+        if(bench!=0 && frameNo-benchF>=250){
             float now=Time();
             float fps=(frameNo-benchF)/(now-benchT);
             printf("frame %d: %.0f frames/s = %.1fx real time, %.0f pictures/s, %.2f ms a frame\n",frameNo,fps,fps*FRAMECY/cpuHz,pictures/(now-benchT),runMs/runN);
             runMs=0.0; runN=0;
             benchT=now; benchF=frameNo; pictures=0;
         }
-        if(shotAt>0) if(frameNo>=shotAt){
+        if(shotAt>0 && frameNo>=shotAt){
             g.WriteImage(shotName,"png","");
             printf("frame %d: wrote %s\n",frameNo,shotName);
             if(verbose!=0){

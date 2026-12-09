@@ -69,7 +69,6 @@ void InitScreen(){
     InitPalette();
     scr=(int*)malloc(SW*SH*4);
     for(int i=0;i<SW*SH;++i) scr[i]=0xff000000;
-    for(int i=0;i<400;++i){ fgl[i]=0; sprm[i]=0; }
     InitLineCache();
 }
 
@@ -320,8 +319,7 @@ int vicSkip=0;            // 1: this frame isn't shown (a tape loads): lines
 int lbKey[SH];            // the side borders: colour and width, -1 = draw
 
 void InitLineCache(){
-    for(int i=0;i<SH;++i){ lcValid[i]=0; lcKey[i]=0; lbKey[i]=-1; spLo[i]=0; spHi[i]=0; }
-    for(int i=0;i<10880;++i){ lcB[i]=0; lcC[i]=0; }
+    for(int i=0;i<SH;++i) lbKey[i]=-1;
 }
 
 // 8 hires pixels at p, and the foreground flags when sprites need them
@@ -486,9 +484,8 @@ void DrawGraphics(int o, int y, int sprites){
     int bb=(vic[0x18]&8)<<10;
     for(int col=0;col<40;++col){
         int a=bb+((vc+col)&1023)*8+rc;
-        int b=0;
-        if((vicBank&1)==0) if((a&0x3000)==0x1000) b=mem[O_CHAR+(a&0xfff)]; else b=mem[bank+a];
-        else b=mem[bank+a];
+        int b=mem[bank+a];
+        if((vicBank&1)==0) if((a&0x3000)==0x1000) b=mem[O_CHAR+(a&0xfff)];
         int ch=vmLine[col];
         int cc=ch|(clLine[col]<<8);
         if(full==0) if(lcB[ci+col]==b) if(lcC[ci+col]==cc){ x=x+8; continue; }

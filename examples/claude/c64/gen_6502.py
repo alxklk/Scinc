@@ -28,7 +28,8 @@
 # and CPU_WRITEV(a,v), CPU_WRITEZV(a,v) for a plain variable address and
 # value; they default to CPU_READ and CPU_WRITE(Z).
 # and may define CPU_TRAP, a statement before every opcode fetch (traps).
-# (Statements, not expressions: Scinc's ?: cannot hold a function call.)
+# (Statements, not expressions, from when Scinc's ?: could not hold a call;
+# nested ifs, not &&: in Scinc they run faster.)
 
 import re
 import sys

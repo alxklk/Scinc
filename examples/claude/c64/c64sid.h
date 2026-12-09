@@ -370,6 +370,6 @@ void AudioFrame(int out){
     sevN=0;
     R3Run();
     r3Last=r3Last-FRAMECY;
-    if(wavOn!=0) if(n>0) fwrite((void*)sbuf,8,n*2,wavOut);
-    if(send!=0) if(n>0) snd.snd_out_buf(sbuf,n);
+    if(wavOn!=0 && n>0) fwrite((void*)sbuf,8,n*2,wavOut);
+    if(send!=0 && n>0) snd.snd_out_buf(sbuf,n);
 }

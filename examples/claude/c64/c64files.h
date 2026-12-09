@@ -197,7 +197,7 @@ int NameMatch(int* n, int nl){
         int c=pname[i];
         if(c=='*') return 1;
         if(i>=nl) return 0;
-        if(c!='?') if(c!=n[i]) return 0;
+        if(c!='?' && c!=n[i]) return 0;
     }
     if(pnameLen<nl) return 0;
     return 1;
@@ -230,7 +230,7 @@ int DirNext(){
         dirK++;
         if(dirK>=8){
             int o=SecOffset(dirT,dirS);
-            int nt=IB(o); int ns=IB(o+1);
+            int nt=IB(o), ns=IB(o+1);
             if(nt==0) return 0;
             dirT=nt; dirS=ns; dirK=0;
             if(dirT>40) return 0;
@@ -335,7 +335,7 @@ int MakeDirectory(){
         if((type&0x80)==0){ dl[n-1]=0x2a; }     // a file not closed: *
         dl[n]=0x20; n++;
         int t=type&7;
-        int c1=0x50; int c2=0x52; int c3=0x47;  // PRG
+        int c1=0x50, c2=0x52, c3=0x47;  // PRG
         if(t==1){ c1=0x53; c2=0x45; c3=0x51; }  // SEQ
         if(t==3){ c1=0x55; c2=0x53; c3=0x52; }  // USR
         if(t==4){ c1=0x52; c2=0x45; c3=0x4c; }  // REL
@@ -360,10 +360,10 @@ void HostFileName(){
     int n=0;
     for(int i=0;i<pnameLen;i++){
         int c=pname[i];
-        if(c>=0x41) if(c<=0x5a) c=c+32;           // letters in lower case
+        if(c>=0x41 && c<=0x5a) c=c+32;           // letters in lower case
         int ok=0;
-        if(c>='a') if(c<='z') ok=1;
-        if(c>='0') if(c<='9') ok=1;
+        if(c>='a' && c<='z') ok=1;
+        if(c>='0' && c<='9') ok=1;
         if(c=='-' || c=='.') ok=1;
         if(ok==0) c='_';
         hostName[n]=c; n++;
@@ -427,7 +427,7 @@ int BlockDone(){
         if(bb[i]!=0x89-i) first=0;
         if(bb[i]!=0x09-i) rep=0;
     }
-    if(first==0) if(rep==0) return 0;
+    if(first==0 && rep==0) return 0;
     blkRepeat=rep;
     blkLen=bbN-9;
     for(int i=0;i<blkLen;++i) blk[i]=bb[9+i];
@@ -449,12 +449,12 @@ int TapNextBlock(int p){
         int k=PulseKind(c);
         int end=0;
         if(state==0){
-            if(prev==3) if(k==2){ state=1; bits=0; nb=0; }
+            if(prev==3 && k==2){ state=1; bits=0; nb=0; }
         } else if(state==1){ a=k; state=2; }
         else if(state==2){
             int bit=-1;
-            if(a==1) if(k==2) bit=0;
-            if(a==2) if(k==1) bit=1;
+            if(a==1 && k==2) bit=0;
+            if(a==2 && k==1) bit=1;
             if(bit<0) end=1;
             else {
                 if(nb<8) bits=bits|(bit<<nb);
@@ -516,14 +516,14 @@ int TapLoad(){
         p=blkEnd;
         int type=blk[0];
         if(type==5) return 0;                  // the end of the tape's files
-        if(type!=1) if(type!=3) continue;
+        if(type!=1 && type!=3) continue;
         if(blkLen<22) continue;
         int match=1;
         for(int i=0;i<pnameLen;++i){
             int c=pname[i];
             if(c=='*') break;
             if(i>=16){ match=0; break; }
-            if(c!='?') if(c!=blk[5+i]) match=0;
+            if(c!='?' && c!=blk[5+i]) match=0;
         }
         if(match==0) continue;
         int start=blk[1]|(blk[2]<<8);
@@ -537,13 +537,13 @@ int TapLoad(){
         for(int i=0;i<hn;++i) mem[(buf+i)&65535]=blk[i];
         if(TapNextGood(p)==0) return 0;
         int n=blkLen-1;
-        if(blk[0]<=5) if(n==hn) return 0;      // another header: no data block
+        if(blk[0]<=5 && n==hn) return 0;      // another header: no data block
         if(n!=end-start) return 0;
         int q=blkEnd;
         // past the data block's repeat, if it follows
-        if(TapNextBlock(q)!=0) if(blkRepeat!=0) q=blkEnd;
+        if(TapNextBlock(q)!=0 && blkRepeat!=0) q=blkEnd;
         int addr=start;
-        if(type==1) if(mem[0xb9]==0) addr=rX|(rY<<8);
+        if(type==1 && mem[0xb9]==0) addr=rX|(rY<<8);
         if(rA==0){
             // the data block is in blk again
             TapNextGood(p);
@@ -576,8 +576,8 @@ int drvLoads=0;            // -D: LOAD and SAVE on device 8 go through the drive
 
 int TrapLoad(){
     int dev=mem[0xba];
-    if(dev!=1) if(dev!=8) return 0;
-    if(dev==8) if(drvOn!=0){
+    if(dev!=1 && dev!=8) return 0;
+    if(dev==8 && drvOn!=0){
         if(drvLoads!=0) return 0;
         DiskFlush();               // what the drive wrote, into the .d64
     }
@@ -585,10 +585,10 @@ int TrapLoad(){
     if(pnameLen>16) pnameLen=16;
     int np=mem[0xbb]|(mem[0xbc]<<8);
     for(int i=0;i<pnameLen;i++) pname[i]=mem[(np+i)&65535];
-    if(dev==1) if(media==6){ if(tapSlow!=0) return 0; return TapLoad(); }
+    if(dev==1 && media==6){ if(tapSlow!=0) return 0; return TapLoad(); }
     int found=0;
-    if(pnameLen==1) if(pname[0]==0x24) found=MakeDirectory();
-    if(found==0) if(media!=0){
+    if(pnameLen==1 && pname[0]==0x24) found=MakeDirectory();
+    if(found==0 && media!=0){
         // tape (device 1) loads the next file whatever the name
         if(pnameLen==0) { pname[0]='*'; pnameLen=1; }
         found=FindFile();
@@ -618,8 +618,8 @@ int TrapLoad(){
 
 int TrapSave(){
     int dev=mem[0xba];
-    if(dev!=1) if(dev!=8) return 0;
-    if(dev==8) if(drvOn!=0) if(drvLoads!=0) return 0;
+    if(dev!=1 && dev!=8) return 0;
+    if(dev==8 && drvOn!=0 && drvLoads!=0) return 0;
     pnameLen=mem[0xb7];
     if(pnameLen>16) pnameLen=16;
     int np=mem[0xbb]|(mem[0xbc]<<8);
@@ -655,7 +655,7 @@ int ScreenHasReady(){
     // READY. in screen codes, at the start of a line
     for(int row=0;row<25;row++){
         int o=0x400+row*40;
-        if(mem[o]==18) if(mem[o+1]==5) if(mem[o+2]==1) if(mem[o+3]==4) if(mem[o+4]==25) if(mem[o+5]==46) return 1;
+        if(mem[o]==18 && mem[o+1]==5 && mem[o+2]==1 && mem[o+3]==4 && mem[o+4]==25 && mem[o+5]==46) return 1;
     }
     return 0;
 }
@@ -686,7 +686,7 @@ void AutoStep(){
     if(autoStart==0) return;
     autoStart++;
     if(autoStart<20) return;
-    if(ScreenHasReady()==0) if(autoStart<400) return;
+    if(ScreenHasReady()==0 && autoStart<400) return;
     autoStart=0;
     if(media==6){ KeyBuffer("LOAD\rRUN\r"); return; }   // as Shift+RUN/STOP
     if(AutoProgram()==0){ Osd("no program to start"); return; }
