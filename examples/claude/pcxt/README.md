@@ -452,7 +452,7 @@ FreeDOS and seven classic demos, freeware from the scene.org archive. They
 are downloaded when it runs, and the disk is not kept in the repository:
 
     ./mkdemos.sh                        # curl, unzip, mtools, mkfs.fat, as, ld; the emulator for SYS
-    Scinc pcat386.cpp -hd disks/demos.img       # or native/build/pcat386
+    Scinc pcat386.cpp -hd disks/demos.img       # or ../native/build/pcat386
 
 In a page (`pcat386.cpp` from `../../html_server.py`) F12, H picks
 `demos.img` with the browser's file picker, or drop it on the page: it
@@ -484,18 +484,22 @@ interrupt handler starts no further block. That one is not solved.
 
 ## Native build
 
-    native/build.sh                     # pcxt, pcat286 and pcat386 into native/build/
-    native/build/pcat386 -a disks/freedos.img
+    ../native/build.sh                  # pcxt, pcat286, pcat386 (and ../zxspectrum, ../c64) into ../native/build/
+    ../native/build/pcat386 -a disks/freedos.img
 
-g++ compiles the same sources the interpreter runs, unchanged. `native/`
-holds only what Scinc gives by itself: `scinc_native.h` (force-included:
-`Time`, `Wait`, and `float` as `double`, which Scinc's float is),
-`graphics.h` and `sound.h` with `sdl_native.cpp` (the window and keys,
-Scinc's 6x12 font for the menu, the sound at 48 kHz, files and text
-dropped on the window, the clipboard; after t2fc-native's SDL layer), and
+g++ compiles the same sources the interpreter runs, unchanged.
+`../native/` (shared with the ZX Spectrum and the C64) holds only what
+Scinc gives by itself: `scinc_native.h` (force-included: `Time`, `Wait`,
+and `float` as `double`, which Scinc's float is), `graphics.h` and
+`sound.h` with `sdl_native.cpp` (the window and keys, Scinc's 6x12 font
+for the menu, the sound at 48 kHz, files and text dropped on the window,
+the clipboard, Scinc's locale; after t2fc-native's SDL layer), and
 `http_native.cpp`, which links `../net/http_dl.cpp` in for downloads. It
 needs g++ and SDL2's development files (`libsdl2-dev`). Run the programs
-from this folder, as the Scinc ones; the options are the same.
+from this folder, as the Scinc ones; the options are the same. Scinc's
+`char` is signed, as g++'s, and its `int` arithmetic wraps round
+(`-fwrapv`). The boot screens, PMTEST, PM386 and FPUTEST give the same
+results as in the interpreter.
 
 On FreeDOS's boot (`-d 2400`, the screen drawn each frame):
 
@@ -535,7 +539,6 @@ display or sound card.
 | `cputest.cpp`, `sst_convert.py`, `sst286_convert.py` | the CPU tests |
 | `cputest386.cpp`, `sst386_convert.py` | the 386's CPU tests |
 | `attests/` | the test programs (`pmtest.s`, `hdtest.s`, `pm386.s`, `mbr.s`, `fpuchk.s`, `gen_fputest.py`, `fpucmp.py`, `sbtest.s`, `sbcheck.py`, `mstest.s`) and `build.sh` |
-| `native/` | the native build: `build.sh` and what Scinc gives by itself |
 | `mkdisk.sh` | makes `disks/freedos.img` |
 | `mkdemos.sh` | makes `disks/demos.img` (the demos, downloaded) |
 | `music/` | makes `disks/music.img`: `gen_music.py`, `fmplay.s`, `playwav.s`, `mkmusic.sh`, and `musiccheck.py` for the tests |

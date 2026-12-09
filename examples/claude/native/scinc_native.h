@@ -1,4 +1,4 @@
-// Force-included (g++ -include) before the emulator's sources in the native
+// Force-included (g++ -include) before a Scinc program's sources in the native
 // build (build.sh). It gives what the Scinc interpreter provides by itself,
 // and makes the C++ the sources are written in mean what it means in Scinc.
 #ifndef SCINC_NATIVE_H

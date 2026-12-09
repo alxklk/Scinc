@@ -7,7 +7,7 @@
 #   Scinc pcat386.cpp -hd disks/demos.img
 #
 # Needs curl, unzip, mtools, mkfs.fat, python3, GNU as and ld, and the
-# emulator (native/build/pcat286 if built, else Scinc pcat286.cpp): FreeDOS
+# emulator (../native/build/pcat286 if built, else Scinc pcat286.cpp): FreeDOS
 # goes on the disk by its own SYS, from a copy of disks/freedos.img. From
 # the FreeDOS 1.3 repository: HIMEMX (XMS) and JEMMEX (XMS and EMS), a
 # choice at boot, and the mouse driver CuteMouse.
@@ -65,8 +65,8 @@ P=$IMG@@32256
 
 # FreeDOS by SYS C: (a copy of the boot floppy: -W writes both disks)
 cp disks/freedos.img "$W/fd.img"
-if [ -x native/build/pcat286 ]; then
-    SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy native/build/pcat286 -q -a "$W/fd.img" -hd $IMG -W -d 2600 -k 'sys c:|' >/dev/null
+if [ -x ../native/build/pcat286 ]; then
+    SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ../native/build/pcat286 -q -a "$W/fd.img" -hd $IMG -W -d 2600 -k 'sys c:|' >/dev/null
 else
     Scinc pcat286.cpp -q -a "$W/fd.img" -hd $IMG -W -d 2600 -k 'sys c:|' >/dev/null
 fi

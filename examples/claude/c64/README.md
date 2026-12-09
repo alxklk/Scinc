@@ -36,6 +36,15 @@ ROMs are in use.
 The 1541 drive needs its own ROM, `roms/1541.rom`, which isn't free
 either; without it there is no drive (see Disk drive).
 
+## Native build
+
+    ../native/build.sh ../c64/c64.cpp      # or with no arguments: all the emulators
+    ../native/build/c64
+
+g++ compiles the same sources as a native Linux program (SDL2), with what
+Scinc provides by itself from `../native/` (see `../pcxt/README.md`,
+Native build). Run it from this folder; the options are the same.
+
 ## Files
 
 - **`.prg`** (a program), **`.t64`** (a tape archive) and **`.d64`** (a

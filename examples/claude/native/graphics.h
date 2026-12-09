@@ -1,5 +1,5 @@
 // The Scinc intrinsic "graphics.h" for the native build: the window, drawing
-// and event functions the emulator uses, implemented by sdl_native.cpp on
+// and event functions the emulators use, implemented by sdl_native.cpp on
 // SDL2. The key codes are Scinc's own; Scinc's float is double, so the
 // declarations say double. (After t2fc-native's compat/graphics.h.)
 #ifndef GRAPHICS_H

@@ -1,13 +1,13 @@
 // What the Scinc interpreter provides by itself, for the native build of the
-// emulator (build.sh), on SDL2:
+// emulators and other programs (build.sh), on SDL2:
 //  - graphics.h: one window whose pixels the program draws on (rectangles,
 //    BitBlt, Scinc's bitmap font), shown at the window's scale, and the
 //    window's input as Scinc events with Scinc's key codes (after
 //    t2fc-native's compat/gfx_sdl.cpp);
 //  - sound.h: 48 kHz stereo through SDL's audio queue;
-//  - drop.h (../../drop): files and text dropped on the window, the
+//  - drop.h (../drop): files and text dropped on the window, the
 //    clipboard;
-//  - Time and Wait.
+//  - Time and Wait, and the locale Scinc sets (UTF-8, for printf's %lc).
 #include <SDL.h>
 
 #include <algorithm>
@@ -19,6 +19,7 @@
 #include <deque>
 #include <string>
 #include <unistd.h>
+#include <clocale>
 
 #include "graphics.h"
 #include "sound.h"
@@ -38,7 +39,16 @@ void Wait(double s)
 	if(s>0)usleep((useconds_t)(s*1e6));
 }
 
-// The emulator opens its window from a global initialiser (ws.h), which may
+// ---------------------------------------------------------------- locale
+
+// Scinc sets this locale before the program starts; the sources skip their
+// own setlocale under __SCINC__
+__attribute__((constructor(101))) static void ScincLocale()
+{
+	setlocale(LC_ALL,"en_US.utf8");
+}
+
+// A program may open its window from a global initialiser (ws.h), which may
 // run before this file's own, so everything here is plain data, ready
 // before any initialiser runs.
 namespace

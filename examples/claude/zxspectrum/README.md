@@ -194,6 +194,15 @@ saved from a Pentagon selects it.
 On this machine a busy 128K BASIC program runs at about 5x real time
 (about 4 ms per 20 ms frame).
 
+## Native build
+
+    ../native/build.sh ../zxspectrum/zx.cpp      # or with no arguments: all the emulators
+    ../native/build/zx -48
+
+g++ compiles the same sources as a native Linux program (SDL2), with what
+Scinc provides by itself from `../native/` (see `../pcxt/README.md`,
+Native build). Run it from this folder; the options are the same.
+
 ## Files
 
 | File | What it is |

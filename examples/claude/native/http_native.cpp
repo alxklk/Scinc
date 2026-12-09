@@ -1,9 +1,9 @@
-// http.h (../../net) for the native build: http_dl.cpp linked in as it is,
+// http.h (../net) for the native build: http_dl.cpp linked in as it is,
 // and http.h's functions as plain ones. With __SCINC__ defined, the http.h
 // that http_dl.cpp includes at its end only declares them (no Scinc
 // wrappers); the definitions below are http.h's own bodies.
 #define __SCINC__ 1
-#include "../../net/http_dl.cpp"
+#include "../net/http_dl.cpp"
 
 int HttpGet(const char* url){return http_get(url);}
 int HttpStatus(int id){return http_status(id);}
