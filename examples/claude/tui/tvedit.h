@@ -72,6 +72,7 @@ int* vwLen;         // its length in bytes
 int* vwCap;         // the room it has, with the NUL
 int* vwState;       // the highlighter state it starts in, -1 if not known yet
 int vwTextN=0;
+int edTextGen=0;     // one more at every change of any window's text (caches)
 int vwLineN=0;
 
 int RunSaveAs(int win);
@@ -858,6 +859,7 @@ void VwCloseLines(int at, int k)
 // Adds a line at the end of the newest window. Returns 0 if it does not fit.
 int VwAppend(TWin& t, char* s, int n)
 {
+	edTextGen++;
 	if(vwLineN>=VW_MAXLINES)return 0;
 	if(vwTextN+n+1>VW_POOL)return 0;
 	int at=vwTextN;
@@ -910,6 +912,7 @@ void EdRehlAll(TWin& t)
 // Inserts n bytes, which may hold line ends, at line y byte x. All or nothing.
 int EdRawInsert(int win, int y, int x, char* s, int n)
 {
+	edTextGen++;
 	TWin& t=tvWin[win];
 	int i=t.c+y;
 	int len=vwLen[i];
@@ -1021,6 +1024,7 @@ int EdCanDelete(TWin& t, int y1, int x1, int y2, int x2)
 // EdCanDelete comes first.
 void EdRawDelete(int win, int y1, int x1, int y2, int x2)
 {
+	edTextGen++;
 	TWin& t=tvWin[win];
 	int i1=t.c+y1;
 	int i2=t.c+y2;
@@ -1377,6 +1381,7 @@ int EdByteAt(int i, int want)
 int edLineNums=0;    // line numbers on the left of all editor windows
 int edWrap=0;        // long lines wrap at the window edge, breaking after a space
 int edRowAt[4100];   // where each row of the line last wrapped starts, as byte offsets
+int edRowCol[4100];  // and at which column of the line (EdCol of edRowAt)
 int edRowN=1;
 
 // The columns that the line numbers take.
@@ -1406,6 +1411,7 @@ void EdWrapLine(int i, int cols)
 {
 	edRowN=1;
 	edRowAt[0]=0;
+	edRowCol[0]=0;
 	if(!edWrap)return;
 	int start=vwLine[i];
 	int p=start;
@@ -1430,6 +1436,7 @@ void EdWrapLine(int i, int cols)
 					atCol=brkCol;
 				}
 				edRowAt[edRowN]=at;
+				edRowCol[edRowN]=atCol;
 				edRowN++;
 				rowCol=atCol;
 				brk=-1;
@@ -1459,7 +1466,7 @@ int EdRowOf(int x)
 // The byte in row r of the last wrapped line, table line i, nearest to column want of the row.
 int EdByteInRow(int i, int r, int want)
 {
-	int x=EdByteAt(i,EdCol(i,edRowAt[r])+want);
+	int x=EdByteAt(i,edRowCol[r]+want);
 	if(r+1<edRowN)
 		if(x>=edRowAt[r+1])x=TvPrevChar(&vwText[vwLine[i]],edRowAt[r+1]);
 	return x;
@@ -1546,9 +1553,43 @@ int EdBracket(int c)
 	return 0;
 }
 
+// What EdFindBrackets found last, for the same text, window and cursor: the search
+// highlights up to 3000 lines and runs at every redraw, which an animation or a
+// playing video makes many a second.
+int edBkWin=-1, edBkGen=0, edBkC=0, edBkY=0, edBkX=0, edBkF=0, edBkD=0;
+int edBkFound[4];
+
+void EdFindBracketsNow(int win);
+
+// Finds the bracket at or just before the cursor and its partner (edBm*).
+void EdFindBrackets(int win)
+{
+	TWin& t=tvWin[win];
+	TEdit& e=ed[win];
+	if((win!=edBkWin)||(edTextGen!=edBkGen)||(t.c!=edBkC)||(e.cy!=edBkY)||(e.cx!=edBkX)||(t.f!=edBkF)||(t.d!=edBkD))
+	{
+		EdFindBracketsNow(win);
+		edBkWin=win;
+		edBkGen=edTextGen;
+		edBkC=t.c;
+		edBkY=e.cy;
+		edBkX=e.cx;
+		edBkF=t.f;
+		edBkD=t.d;
+		edBkFound[0]=edBmY;
+		edBkFound[1]=edBmX;
+		edBkFound[2]=edBmY2;
+		edBkFound[3]=edBmX2;
+	}
+	edBmY=edBkFound[0];
+	edBmX=edBkFound[1];
+	edBmY2=edBkFound[2];
+	edBmX2=edBkFound[3];
+}
+
 // Finds the bracket at or just before the cursor and its partner, skipping
 // brackets in comments and strings when the syntax is known.
-void EdFindBrackets(int win)
+void EdFindBracketsNow(int win)
 {
 	TWin& t=tvWin[win];
 	TEdit& e=ed[win];
@@ -3108,8 +3149,8 @@ void DrawViewer(int win)
 			if(cr>=sub)
 			{
 				curRow=j+cr-sub;
-				curCol=EdCol(i,e.cx)-EdCol(i,edRowAt[cr])-t.b;
-				if(blk)curCol=e.bcc-EdCol(i,edRowAt[cr])-t.b;
+				curCol=EdCol(i,e.cx)-edRowCol[cr]-t.b;
+				if(blk)curCol=e.bcc-edRowCol[cr]-t.b;
 			}
 		}
 		if(g>0)
@@ -3136,7 +3177,7 @@ void DrawViewer(int win)
 			int p=start+edRowAt[r];
 			int end=start+vwLen[i];
 			if(r+1<edRowN)end=start+edRowAt[r+1];
-			int col=EdCol(i,edRowAt[r]);
+			int col=edRowCol[r];
 			int base=col+t.b;
 			if(g>0)
 				if(r>0)TvFill(t.x+1,t.y+1+j,g,1,' ',A_ED_LINENO);
@@ -3336,7 +3377,7 @@ void EdMoveLines(int win, int dy, int extend)
 		int y=e.cy;
 		EdWrapLine(t.c+y,cols);
 		int r=EdRowOf(e.cx);
-		if(e.want<0)e.want=EdCol(t.c+y,e.cx)-EdCol(t.c+y,edRowAt[r]);
+		if(e.want<0)e.want=EdCol(t.c+y,e.cx)-edRowCol[r];
 		while(dy<0)
 		{
 			if(r>0)r--;
