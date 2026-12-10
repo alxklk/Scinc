@@ -106,7 +106,7 @@ int tvPasteLost=0;  // set if it did not all fit
 
 #define TV_MAXW 240
 #define TV_MAXH 80
-#define TV_CELLS 19200
+#define TV_CELLS (TV_MAXW*TV_MAXH)
 #define TV_OUTMAX 8192
 
 #define G_DHORZ 0x2550
@@ -435,13 +435,13 @@ int tvRoleDef[58]={0x71,0x70,0x74,0x20,0x24,0x70,0x74,0x20,0x24,0x08,0x1E,0x1F,0
 // Roles from R_N on are the desktop gradient's rows (R_GRAD+row, TvDrawGradient),
 // a colour for each half of the row, then the same rows darker under a window's
 // shadow (R_GRAD+TV_MAXH+row); the arrays have room for TV_MAXH of each.
-#define R_GRAD 58
-int tvRFgI[218];     // the role colours as tvFgI and tvBgI hold them for the depth
-int tvRBgI[218];
-int tvRFg[218];      // 0xFFRRGGBB
-int tvRBg[218];
-int tvRFg256[218];
-int tvRBg256[218];
+#define R_GRAD R_N
+int tvRFgI[R_GRAD+2*TV_MAXH];     // the role colours as tvFgI and tvBgI hold them for the depth
+int tvRBgI[R_GRAD+2*TV_MAXH];
+int tvRFg[R_GRAD+2*TV_MAXH];      // 0xFFRRGGBB
+int tvRBg[R_GRAD+2*TV_MAXH];
+int tvRFg256[R_GRAD+2*TV_MAXH];
+int tvRBg256[R_GRAD+2*TV_MAXH];
 int tvCustRFg[58];   // the custom theme's roles, as tvCustFg; -1 a clear background
 int tvCustRBg[58];
 
@@ -1834,7 +1834,7 @@ TCtl tvCtl[TV_MAXCTL];
 // modal dialog ends with CM_OK goes to the front of the list.
 #define TV_HISTS 16
 #define TV_HISTN 20
-char tvHist[64000];       // TV_HISTS*TV_HISTN entries of 200
+char tvHist[TV_HISTS*TV_HISTN*200];  // TV_HISTS*TV_HISTN entries of 200
 int tvHistN[TV_HISTS];
 char tvHistDraft[200];    // what was typed before Up went into the history
 
@@ -2213,6 +2213,7 @@ int TvListCount(TCtl& c)
 // ---------------------------------------------------------------- the window list
 
 #define W_WINLIST 1000
+#define W_KEYS 1001        // Options > Keyboard (TvKeysDialog)
 
 int tvWlWin[TV_MAXWIN];   // the windows the list shows, front first
 int tvWlN=0;
@@ -2248,7 +2249,7 @@ void TvCtlItem(int id, int k, char* out, int max)
 	TCtl& c=tvCtl[id];
 	if((c.type==C_INPUT)&&(c.hist>0))StrCpy(out,TvHistAt(c.hist,k),max);
 	else if(tvWin[c.win].type==W_WINLIST)TvWinListItem(k,out,max);
-	else if(tvWin[c.win].type==1001)TvKeysItem(k,out,max);
+	else if(tvWin[c.win].type==W_KEYS)TvKeysItem(k,out,max);
 	else if(c.virt)TvAppListItem(c.win,id,k,out,max);
 	else TvItemAt(&c.text[0],k,out,max);
 }
@@ -2805,7 +2806,7 @@ void TvDrawWin(int id)
 	int cx1=clipX1;
 	int cy1=clipY1;
 	TvAppDraw(id);
-	if(t.type==1001)TvKeysDrawInfo(id);
+	if(t.type==W_KEYS)TvKeysDrawInfo(id);
 	for(int i=0;i<TV_MAXCTL;i++)
 	{
 		if(tvCtl[i].used&&(tvCtl[i].win==id))
@@ -3133,12 +3134,6 @@ int TvKStarts(char* s, char* p)
 	return 1;
 }
 
-int TvKSame(char* a, char* b)
-{
-	int i=0;
-	while((a[i]!=0)&&(a[i]==b[i]))i++;
-	return a[i]==b[i];
-}
 
 // The chord a name stands for, as TvKeyName writes it, or -1.
 int TvKeyParse(char* s)
@@ -3159,7 +3154,7 @@ int TvKeyParse(char* s)
 		}
 		else if(TvKStarts(&s[i],"Shift+")&&(s[i+6]!=0))
 		{
-			if(!TvKSame(&s[i],"Shift+Tab"))
+			if(!TvSameText(&s[i],"Shift+Tab"))
 			{
 				mod=mod|MOD_SHIFT;
 				i=i+6;
@@ -3172,7 +3167,7 @@ int TvKeyParse(char* s)
 	{
 		if((k==128)&&(base<0))k=1000;
 		TvKeyBase(k,&b[0],24);
-		if((b[0]!=0)&&TvKSame(&b[0],&s[i]))
+		if((b[0]!=0)&&TvSameText(&b[0],&s[i]))
 		{
 			base=k;
 			break;
@@ -3266,11 +3261,11 @@ void TvKeysLoad()
 		line[eq-1]=0;
 		int ci=-1;
 		for(int x=0;x<tvNKx;x++)
-			if(TvKSame(&tvKx[x].name[0],&line[0]))ci=x;
+			if(TvSameText(&tvKx[x].name[0],&line[0]))ci=x;
 		if(ci<0)continue;
 		int e=-1;
 		for(int x=0;x<tvNKc;x++)
-			if((tvKc[x].ctx==tvKx[ci].ctx)&&TvKSame(&tvKc[x].name[0],&line[sl+1]))e=x;
+			if((tvKc[x].ctx==tvKx[ci].ctx)&&TvSameText(&tvKc[x].name[0],&line[sl+1]))e=x;
 		if(e<0)continue;
 		for(int k=0;k<3;k++)
 			tvKc[e].key[k]=0;
@@ -3880,8 +3875,8 @@ void TvSnapOutline();
 #define TV_DITHER_ORDERED 2   // an 8x8 Bayer matrix
 int tvDither=TV_DITHER_DIFFUSE;
 int tvGradKey=0;
-int tvGradDit[19200];      // TV_MAXW*TV_MAXH: (upper<<8)|lower palette numbers
-int tvGradErr[1452];       // two rows of (TV_MAXW+2)*3 errors
+int tvGradDit[TV_CELLS];   // (upper<<8)|lower palette numbers
+int tvGradErr[(TV_MAXW+2)*3*2];  // two rows of (TV_MAXW+2)*3 errors
 
 // The colour p of n down the gradient, 0xRRGGBB.
 int TvGradAt(int p, int n)
@@ -6066,7 +6061,6 @@ void TvWinList()
 // command of the same context has too, ? one that a nearer context uses for
 // something else; the line below the list says which.
 
-#define W_KEYS 1001
 #define W_KEYCAP 1002
 #define CM_KSET 41
 #define CM_KADD 42

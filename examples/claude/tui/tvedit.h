@@ -1951,10 +1951,7 @@ int EdBlockPaste(int win, char* s, int n)
 		if(y>=t.d)
 		{
 			int last=t.d-1;
-			char nl[2];
-			nl[0]=10;
-			nl[1]=0;
-			if(!EdInsert(win,last,vwLen[t.c+last],&nl[0],1))return 0;
+			if(!EdInsert(win,last,vwLen[t.c+last],"\n",1))return 0;
 		}
 		int w=EdCol(t.c+y,vwLen[t.c+y]);
 		int at=EdByteAt(t.c+y,col);
@@ -2202,15 +2199,12 @@ void EdIndentLines(int win)
 	EdSelLines(e);
 	int y1=edY1;
 	int y2=edY2;
-	char tab[2];
-	tab[0]=9;
-	tab[1]=0;
 	EdNewGroup(e);
 	for(int y=y1;y<=y2;y++)
 	{
 		if(vwLen[t.c+y]>0)
 		{
-			if(!EdInsert(win,y,0,&tab[0],1))
+			if(!EdInsert(win,y,0,"\t",1))
 			{
 				EdShowErr();
 				break;
@@ -4053,9 +4047,6 @@ void EdCurIndent(int win, int dir)
 	EdCurStore(win,m);
 	edCurN[win]=m+1;
 	EdNewGroup(e);
-	char tab[2];
-	tab[0]=9;
-	tab[1]=0;
 	int done=-1;
 	for(int r=0;r<=m;r++)
 	{
@@ -4069,7 +4060,7 @@ void EdCurIndent(int win, int dir)
 			int i=t.c+y;
 			if(dir>0)
 			{
-				if((vwLen[i]>0)&&!EdInsert(win,y,0,&tab[0],1))
+				if((vwLen[i]>0)&&!EdInsert(win,y,0,"\t",1))
 				{
 					EdShowErr();
 					break;
@@ -4260,10 +4251,7 @@ int ViewerKey(int win, int key)
 		if(lines)EdIndentLines(win);
 		else
 		{
-			char tab[2];
-			tab[0]=9;
-			tab[1]=0;
-			EdType(win,&tab[0],1,0);
+			EdType(win,"\t",1,0);
 		}
 	}
 	else if(evUtfN>0)EdType(win,&evUtf[0],evUtfN,0);

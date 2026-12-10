@@ -170,13 +170,13 @@ int fcQSecs=5;             // quick view counts what a directory holds for this
 // Captured output: up to four runs whose output files are still to be opened.
 #define FC_CAPS 4
 int fcCapUsed[FC_CAPS];
-char fcCapOut[4096];        // FC_CAPS paths each: the temporary stdout file or ""
-char fcCapErr[4096];        // the stderr file or ""
-char fcCapMark[4096];       // made when the program has ended
-char fcCapDir[4096];        // the panel's directory, where Save as suggests to keep it
-char fcSaveName[16384];     // TV_MAXWIN paths: Save as suggests this for a window with no file
+char fcCapOut[FC_CAPS*FC_PATH];        // FC_CAPS paths each: the temporary stdout file or ""
+char fcCapErr[FC_CAPS*FC_PATH];        // the stderr file or ""
+char fcCapMark[FC_CAPS*FC_PATH];       // made when the program has ended
+char fcCapDir[FC_CAPS*FC_PATH];        // the panel's directory, where Save as suggests to keep it
+char fcSaveName[TV_MAXWIN*FC_PATH];     // TV_MAXWIN paths: Save as suggests this for a window with no file
 
-char fcDir[12288];          // FC_MAXP paths of FC_PATH
+char fcDir[FC_MAXP*FC_PATH];
 int fcCount[FC_MAXP];
 int fcCur[FC_MAXP];
 int fcTop[FC_MAXP];
@@ -187,9 +187,9 @@ int fcBarPos[2];            // where the left, right panel's scroll bar is: 0 le
 // row shown and the cursor, so that coming back (going up above all) shows a folder
 // as it was left. A folder is in a panel's stack once, at most FC_STACK of them.
 #define FC_STACK 16
-char fcStkDir[196608];      // FC_MAXP*FC_STACK paths of FC_PATH
-int fcStkTop[192];
-int fcStkCur[192];
+char fcStkDir[FC_MAXP*FC_STACK*FC_PATH];
+int fcStkTop[FC_MAXP*FC_STACK];
+int fcStkCur[FC_MAXP*FC_STACK];
 int fcStkN[FC_MAXP];
 int fcStamp[FC_MAXP];
 char fcDiskText[FC_MAXP*64]; // the free space line of a panel, asked again a second on
@@ -955,7 +955,7 @@ int pvFpsQuick=8;            // picture window and in quick view; 0 at their own
 float pvScale[PV_SLOTS];     // picture pixels per screen pixel; 0 fits the view
 int pvFrame[PV_SLOTS];       // the animation frame shown
 int pvNext[PV_SLOTS];        // and when the next one is due
-char pvPath[32768];          // PV_SLOTS paths of FC_PATH
+char pvPath[PV_SLOTS*FC_PATH];
 float pvAspect=1.;           // a view pixel's width over its height
 int pvGen[PV_SLOTS];         // counts the pictures opened and turned, for TvPixels
 int pvVid[PV_SLOTS];         // a video's frame count when it was last drawn
@@ -1358,7 +1358,7 @@ void PvTick()
 // A panel in quick view shows the file under the other panel's cursor: a picture,
 // the start of a text, a hex dump, or what a directory is.
 int fcQuick[FC_MAXP];
-char fcQPath[12288];        // FC_MAXP paths: what each quick view shows
+char fcQPath[FC_MAXP*FC_PATH];  // what each quick view shows
 int fcQKind[FC_MAXP];       // 1 picture, 2 text, 3 binary, 4 directory, 5 unreadable,
                             // 6 archive, 7 program or library (readelf, objdump)
 char fcQText[16384];        // the start of the last text or binary file shown, or of
@@ -1456,7 +1456,7 @@ void FcQHex(int x, int y, int w, int h)
 	if(w<76)per=8;
 	if(w<42)per=4;
 	char line[120];
-	char part[8];
+	char* fcHexDigit="0123456789abcdef";
 	for(int r=0;r<h;r++)
 	{
 		int o=r*per;
@@ -1465,9 +1465,15 @@ void FcQHex(int x, int y, int w, int h)
 		int n=StrLen(&line[0]);
 		for(int k=0;k<per;k++)
 		{
-			if(o+k<fcQTextN)snprintf(&part[0],8,"%02x ",fcQText[o+k]&255);
-			else StrCpy(&part[0],"   ",8);
-			StrCpy(&line[n],&part[0],4);
+			line[n]=' ';
+			line[n+1]=' ';
+			line[n+2]=' ';
+			if(o+k<fcQTextN)
+			{
+				int b=fcQText[o+k]&255;
+				line[n]=fcHexDigit[b>>4];
+				line[n+1]=fcHexDigit[b&15];
+			}
 			n=n+3;
 		}
 		for(int k=0;k<per;k++)
@@ -2672,6 +2678,7 @@ int pvScanSpin[TV_MAXWIN];   // the turn of the dash that stands for the count m
 #define PV_SCANN 10          // files looked into at a time,
 #define PV_SCANMS 8          // for this long a tick
 #define PV_SPINMS 120        // the dash turns this often
+char* pvSpin[4]={"-","\\","|","/"};
 int pvDragX=0;
 int pvDragY=0;
 int pvClickMs=0;
@@ -2851,14 +2858,8 @@ void PicDraw(int win)
 			// still counting: a turning dash for the number
 			int ph=(term_ms()/PV_SPINMS)%4;
 			pvScanSpin[win]=ph;
-			char dash[2];
-			dash[0]='-';
-			if(ph==1)dash[0]=92;     // a backslash
-			else if(ph==2)dash[0]='|';
-			else if(ph==3)dash[0]='/';
-			dash[1]=0;
-			if(pvIdx[win]>0)snprintf(&n[0],40," %i/%s ",pvIdx[win],&dash[0]);
-			else snprintf(&n[0],40," %s ",&dash[0]);
+			if(pvIdx[win]>0)snprintf(&n[0],40," %i/%s ",pvIdx[win],pvSpin[ph]);
+			else snprintf(&n[0],40," %s ",pvSpin[ph]);
 		}
 		else if(pvIdx[win]>0)snprintf(&n[0],40," %i/%i ",pvIdx[win],pvTot[win]);
 		else snprintf(&n[0],40," %i ",pvTot[win]);
@@ -3749,7 +3750,7 @@ int arTree[TV_MAXWIN];
 int arCur[TV_MAXWIN];
 int arTop[TV_MAXWIN];
 int arN[TV_MAXWIN];
-char arPath[16384];          // TV_MAXWIN paths of FC_PATH
+char arPath[TV_MAXWIN*FC_PATH];
 int arClickWin=-1;
 int arClickMs=0;
 int arClickRow=-1;

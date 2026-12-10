@@ -18,7 +18,7 @@
 
 #define PIX_W 240
 #define PIX_H 160
-#define PIX_N 38400
+#define PIX_N (PIX_W*PIX_H)
 
 int toyRng=12345;
 
@@ -742,7 +742,7 @@ float mxSpeed[TV_MAXW];// how far it falls a frame and its trail length
 int mxLen[TV_MAXW];
 int mxCh[TV_CELLS];
 int mxGreen[8];
-int flHeat[38880];     // the fire, PIX_W x (PIX_H+2), heat 0..255
+int flHeat[PIX_W*(PIX_H+2)];  // the fire, heat 0..255
 int flCol[256];        // heat squared to 0xRRGGBB, see SvInit
 int svMX=0;            // the last mouse position in a saver window, in its grid
 int svMY=0;
@@ -754,11 +754,11 @@ int svMY=0;
 // the other.
 #define RD_W 112
 #define RD_H 70
-#define RD_N 7840
+#define RD_N (RD_W*RD_H)
 #define RD_PRESETS 6
 #define RD_PAL 256
-float rdU[15680];
-float rdV[15680];
+float rdU[2*RD_N];
+float rdV[2*RD_N];
 int rdCur=0;           // 0 or RD_N: the half that holds the present
 int rdL[RD_W];         // the column to the left, and right, wrapped
 int rdR[RD_W];
@@ -766,7 +766,7 @@ int rdPreset=0;
 int rdAge=0;           // frames since the preset was chosen
 float rdF=0.0545;
 float rdK=0.062;
-int rdPal[1536];       // RD_PRESETS colour ramps of RD_PAL, 0xRRGGBB
+int rdPal[RD_PRESETS*RD_PAL];  // colour ramps, 0xRRGGBB
 float rdXf[PIX_W];     // for drawing: the grid column of each pixel column
 float rdYf[PIX_H];
 
@@ -807,7 +807,7 @@ int fdTone[65];        // see FdTone
 #define LM_SZ 512
 #define LM_MASK 511
 #define LM_SH 9        // log2 LM_SZ
-#define LM_N 262144
+#define LM_N (LM_SZ*LM_SZ)
 #define LM_FAR 240.
 #define LM_HS 64       // map heights are 0..255 in 1/LM_HS steps
 #define LM_VS 0.35     // map height 0..255 to land height: hills, not needles
@@ -980,8 +980,8 @@ int obMolBond[309]={
 	21,23,4};
 int obMolA0[11]={0,3,12,17,21,24,28,32,44,70,94};
 int obMolB0[11]={0,2,10,14,17,19,22,25,37,73,103};
-char* obMolNames="Water|Ethanol|Methane|Ammonia|Carbon dioxide|Acetylene|Formaldehyde|Benzene|Diamond|Graphene";
-char* obMolForms="H2O|C2H6O|CH4|NH3|CO2|C2H2|CH2O|C6H6|C|C";
+char* obMolName[10]={"Water","Ethanol","Methane","Ammonia","Carbon dioxide","Acetylene","Formaldehyde","Benzene","Diamond","Graphene"};
+char* obMolForm[10]={"H2O","C2H6O","CH4","NH3","CO2","C2H2","CH2O","C6H6","C","C"};
 // ---- end of molecules
 int obShape=0;
 int obMat=0;
@@ -4559,25 +4559,6 @@ void ObMolecule()
 	}
 }
 
-// Part n of a list "a|b|c" into out.
-void ObPart(char* list, int n, char* out, int max)
-{
-	int i=0;
-	while((n>0)&&(list[i]!=0))
-	{
-		if(list[i]=='|')n--;
-		i++;
-	}
-	int o=0;
-	while((list[i]!=0)&&(list[i]!='|')&&(o<max-1))
-	{
-		out[o]=list[i];
-		o++;
-		i++;
-	}
-	out[o]=0;
-}
-
 void ObBuild()
 {
 	obNV=0;
@@ -6167,11 +6148,7 @@ void SvTitle(int win)
 	{
 		if(obShape==5)
 		{
-			char nm[24];
-			char fm[24];
-			ObPart(obMolNames,obMol,&nm[0],24);
-			ObPart(obMolForms,obMol,&fm[0],24);
-			snprintf(&t.title[0],48,"Objects: %s, %s",&nm[0],&fm[0]);
+			snprintf(&t.title[0],48,"Objects: %s, %s",obMolName[obMol],obMolForm[obMol]);
 		}
 		else snprintf(&t.title[0],48,"Objects: %s, %s",ObShapeName(obShape),ObMatName(obMat));
 	}

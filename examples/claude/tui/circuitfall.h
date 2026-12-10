@@ -22,7 +22,7 @@
 
 #define CF_W 10
 #define CF_H 18
-#define CF_N 180
+#define CF_N (CF_W*CF_H)
 #define CF_WINW 50
 #define CF_WINH 20
 
@@ -51,8 +51,11 @@ int cfCol[CF_N];      // background colour 1..6, 0 for a fuse
 int cfMark[CF_N];
 int cfQueue[CF_N];
 
-int cfHeavy[16];      // the wire glyphs of placed blocks
-int cfLight[16];      // and of the landing shadow
+// the wire glyphs of placed blocks, and of the landing shadow
+int cfHeavy[16]={G_BOX,0x2579,0x257A,0x2517,0x257B,0x2503,0x250F,0x2523,
+	0x2578,0x251B,0x2501,0x253B,0x2513,0x252B,0x2533,0x254B};
+int cfLight[16]={G_DOT,0x2575,0x2576,0x2514,0x2577,0x2502,0x250C,0x251C,
+	0x2574,0x2518,0x2500,0x2534,0x2510,0x2524,0x252C,0x253C};
 
 // the falling piece and the next one: up to 3 cells, x,y relative to px,py
 int cfPN=0;
@@ -629,41 +632,6 @@ void CfNewGame()
 
 // ---------------------------------------------------------------- the window
 
-void CfInitGlyphs()
-{
-	cfHeavy[0]=G_BOX;
-	cfHeavy[1]=0x2579;
-	cfHeavy[2]=0x257A;
-	cfHeavy[3]=0x2517;
-	cfHeavy[4]=0x257B;
-	cfHeavy[5]=0x2503;
-	cfHeavy[6]=0x250F;
-	cfHeavy[7]=0x2523;
-	cfHeavy[8]=0x2578;
-	cfHeavy[9]=0x251B;
-	cfHeavy[10]=0x2501;
-	cfHeavy[11]=0x253B;
-	cfHeavy[12]=0x2513;
-	cfHeavy[13]=0x252B;
-	cfHeavy[14]=0x2533;
-	cfHeavy[15]=0x254B;
-	cfLight[0]=G_DOT;
-	cfLight[1]=0x2575;
-	cfLight[2]=0x2576;
-	cfLight[3]=0x2514;
-	cfLight[4]=0x2577;
-	cfLight[5]=0x2502;
-	cfLight[6]=0x250C;
-	cfLight[7]=0x251C;
-	cfLight[8]=0x2574;
-	cfLight[9]=0x2518;
-	cfLight[10]=0x2500;
-	cfLight[11]=0x2534;
-	cfLight[12]=0x2510;
-	cfLight[13]=0x2524;
-	cfLight[14]=0x252C;
-	cfLight[15]=0x253C;
-}
 
 // Opens the game in a mode, CF_LOOPS or CF_WIRES. If it is open in the other
 // mode, a new game starts in this one.
@@ -681,7 +649,6 @@ void CfOpen(int mode)
 	}
 	cfMode=mode;
 	cfRng=term_ms()+term_time(2)*7919+term_time(1)*104729;
-	CfInitGlyphs();
 	CfLoadBest();
 	cfWin=TvNewCentered(W_CIRCUIT,"Circuitfall",CF_WINW,CF_WINH,WF_DIALOG);
 	if(cfWin<0)return;

@@ -454,6 +454,7 @@ int SnMouse(int win, int ev, int x, int y)
 int hxWin=-1;
 char* hxBuf;
 int hxSize=0;
+char* hxDigit="0123456789ABCDEF";
 int hxFull=0;          // the size of the file, which may be more than was loaded
 int hxTop=0;           // the first row shown
 int hxCur=0;           // the selected byte
@@ -553,10 +554,10 @@ void HxDraw(int win)
 				if(b==0)at=0x18;
 				else if((b>=32)&&(b<127))at=0x1F;
 				if(i==hxCur)at=0x2F;
-				snprintf(&s[0],16,"%02X",b);
 				int hx=t.x+11+k*3;
 				if(k>=8)hx++;
-				TvText(hx,y,&s[0],at);
+				TvPut(hx,y,hxDigit[b>>4],at);
+				TvPut(hx+1,y,hxDigit[b&15],at);
 				int ch=b;
 				if((b<32)||(b>=127))ch=0xB7;
 				TvPut(t.x+13+per*3+k,y,ch,at);
@@ -699,15 +700,15 @@ int HxMouse(int win, int ev, int x, int y)
 
 #define PT_W 76
 #define PT_H 16
-#define PT_N 1216
+#define PT_N (PT_W*PT_H)
 #define PT_UNDO 24
 #define PT_NCHARS 48
 
 int ptWin=-1;
 int ptCh[PT_N];
 int ptAt[PT_N];        // VGA colours, bg<<4|fg
-int ptUndoCh[29184];   // PT_UNDO pictures
-int ptUndoAt[29184];
+int ptUndoCh[PT_UNDO*PT_N];   // PT_UNDO pictures
+int ptUndoAt[PT_UNDO*PT_N];
 int ptUndoN=0;
 int ptFg=15;
 int ptBg=0;
@@ -1340,7 +1341,7 @@ int PtCanClose(int win)
 #define TE_FILE "tvthemes.cfg"
 #endif
 #define TE_MAXTH 16
-#define TE_VALS 149                // 33+R_N*2: depth, palette, roles
+#define TE_VALS (33+R_N*2)         // depth, palette, roles
 #define TE_NAMELEN 32
 #define TE_SQW 16      // the square, in cells; it has two pixels a cell down
 #define TE_SQH 8
@@ -1350,8 +1351,8 @@ int PtCanClose(int win)
 #define TE_PIXID 900   // TvPixels ids: the square, the six sliders, Was and Now
 
 int teThN=1;                  // the themes: 0 Classic blue, the rest from tvthemes.cfg
-char teThName[512];           // TE_MAXTH*TE_NAMELEN
-int teThData[2384];           // TE_MAXTH*TE_VALS
+char teThName[TE_MAXTH*TE_NAMELEN];
+int teThData[TE_MAXTH*TE_VALS];
 int teEdit=0;                 // the theme in the editor
 int teDirty=0;                // changed since it was loaded or saved
 int teThemeCtl=-1;

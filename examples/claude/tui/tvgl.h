@@ -67,7 +67,7 @@ int glUnknown=0;        // slot of the box for characters without a glyph
 int glBraille=0;        // slot of the braille checker of dots
 int glChecker[2];       // checker board fill, starting with a lit pixel and a dark one
 int glSlotOf[GL_DIRECT];
-int glCells[38400];     // 2*TV_MAXW x TV_MAXH texels: fg | slot low byte, bg | slot high bits
+int glCells[2*TV_CELLS];  // 2*TV_MAXW x TV_MAXH texels: fg | slot low byte, bg | slot high bits
 int glTexAtlas=0;
 int glTexCells=0;
 int glProg=0;

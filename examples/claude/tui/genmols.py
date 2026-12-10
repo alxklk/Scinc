@@ -100,8 +100,8 @@ def table():
         arr('obMolAtom',atoms,16),arr('obMolBond',bonds,18),
         'int obMolA0[%d]={%s};'%(len(a0),','.join(map(str,a0))),
         'int obMolB0[%d]={%s};'%(len(b0),','.join(map(str,b0))),
-        'char* obMolNames="%s";'%'|'.join([n for n,s in MOLS]+[c[0] for c in CRYSTALS]),
-        'char* obMolForms="%s";'%'|'.join(forms),
+        'char* obMolName[%d]={%s};'%(len(forms),','.join('"%s"'%x for x in [n for n,s in MOLS]+[c[0] for c in CRYSTALS])),
+        'char* obMolForm[%d]={%s};'%(len(forms),','.join('"%s"'%x for x in forms)),
         END])
 
 if __name__=='__main__':
