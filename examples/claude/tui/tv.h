@@ -1003,9 +1003,20 @@ void TvPut(int x, int y, int ch, int at)
 
 void TvFill(int x, int y, int w, int h, int ch, int at)
 {
-	for(int j=0;j<h;j++)
-		for(int i=0;i<w;i++)
-			TvPut(x+i,y+j,ch,at);
+	// clipped once, then straight into the cells
+	int x0=(x<clipX0)?clipX0:x;
+	int y0=(y<clipY0)?clipY0:y;
+	int x1=(x+w>clipX1)?clipX1:x+w;
+	int y1=(y+h>clipY1)?clipY1:y+h;
+	for(int j=y0;j<y1;j++)
+	{
+		int row=j*TV_MAXW;
+		for(int i=row+x0;i<row+x1;i++)
+		{
+			tvCh[i]=ch;
+			tvAt[i]=at;
+		}
+	}
 }
 
 // Two square pixels in one cell, top and bottom, as xterm 256 colours.
@@ -1429,6 +1440,14 @@ int TvCompose(int base, int m)
 // that does not compose is passed over. Invalid bytes give '?'.
 int TvUtf8(char* s, int& i)
 {
+	// most text is ASCII with no mark after it (the bytes of marks, as all above
+	// 0x7F, read as negative)
+	int c=s[i];
+	if((c>0)&&(s[i+1]>=0))
+	{
+		i++;
+		return c;
+	}
 	int v=TvUtf8One(s,i);
 	if(v==0)return v;
 	// the marks are CC 80 .. CD AF in UTF-8
@@ -3650,16 +3669,15 @@ int TvStatusGap()
 // 1 if status line item i shows now (after TvStatusUpdate).
 int TvStatusShown(int i)
 {
-	if(tvStatus[i].byMap)
-		if(TvKeyFor(tvStatus[i].cmd,tvStCtx)==0)return 0;
 	int c=tvStatus[i].ctx;
-	if(c==tvStCtx)return 1;
-	if(tvStCtx==TV_ST_DIALOG)
-		if(tvStOwn)return 0;
-	if(c==TV_ST_ALL)return 1;
-	if(c==TV_ST_OTHER)
-		if(!tvStOwn)return 1;
-	return 0;
+	int show=0;
+	if(c==tvStCtx)show=1;
+	else if((tvStCtx==TV_ST_DIALOG)&&tvStOwn)show=0;
+	else if(c==TV_ST_ALL)show=1;
+	else if((c==TV_ST_OTHER)&&!tvStOwn)show=1;
+	// the key map last: looking a command up there is the slow part
+	if(show&&tvStatus[i].byMap)show=(TvKeyFor(tvStatus[i].cmd,tvStCtx)!=0);
+	return show;
 }
 
 // The hint menu item i shows: its own, or the key of its command in the keyboard map
