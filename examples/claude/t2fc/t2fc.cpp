@@ -194,6 +194,8 @@ int fcStkTop[192];
 int fcStkCur[192];
 int fcStkN[FC_MAXP];
 int fcStamp[FC_MAXP];
+char fcDiskText[FC_MAXP*64]; // the free space line of a panel, asked again a second on
+int fcDiskMs[FC_MAXP];       // (term_ms), or -1 to ask at once
 int fcLastClick=0;          // for double clicks
 int fcLastP=-1;
 int fcLastI=-1;
@@ -623,6 +625,7 @@ int FcLoad(int p, char* path, char* selectName)
 	StrCpy(FcDirOf(p),&resolved[0],FC_PATH);
 	fcCount[p]=n;
 	fcStamp[p]=FcStampOf(&resolved[0]);
+	fcDiskMs[p]=-1;
 	if(!same)
 	{
 		// a folder left before comes back as it was left
@@ -708,60 +711,49 @@ void FcChangeDir(int p, char* path)
 
 // ---------------------------------------------------------------- drawing the panels
 
-int FcEndsWith(char* s, char* ext)
+// The kinds of file the panels colour by extension, as MC does.
+#define FC_EXTN 30
+char fcExtName[FC_EXTN][5]={"zip","tar","gz","tgz","bz2","xz","zst","7z","rar","deb","rpm",
+	"png","jpg","jpeg","gif","bmp","svg","svgz","mp3","wav","ogg","flac","mp4","mkv","avi",
+	"webm","bak","tmp","o","swp"};
+int fcExtKind[FC_EXTN]={FC_ARCH,FC_ARCH,FC_ARCH,FC_ARCH,FC_ARCH,FC_ARCH,FC_ARCH,FC_ARCH,
+	FC_ARCH,FC_ARCH,FC_ARCH,FC_MEDIA,FC_MEDIA,FC_MEDIA,FC_MEDIA,FC_MEDIA,FC_MEDIA,FC_MEDIA,
+	FC_MEDIA,FC_MEDIA,FC_MEDIA,FC_MEDIA,FC_MEDIA,FC_MEDIA,FC_MEDIA,FC_MEDIA,FC_JUNK,FC_JUNK,
+	FC_JUNK,FC_JUNK};
+
+// Where a name's extension starts: after its last dot, or at its end if it has none.
+int FcExtAt(char* name)
 {
-	int n=StrLen(s);
-	int m=StrLen(ext);
-	if(n<m)return 0;
-	for(int i=0;i<m;i++)
-		if(LowerKey(s[n-m+i])!=ext[i])return 0;
-	return 1;
+	int at=-1;
+	int i=0;
+	while(name[i]!=0)
+	{
+		if(name[i]=='.')at=i+1;
+		i++;
+	}
+	if(at<0)return i;
+	return at;
+}
+
+// FC_ARCH, FC_MEDIA or FC_JUNK by the extension of a name, any case (and a backup
+// "name~" is junk), else FC_FILE. Panels ask for every row they draw.
+int FcExtKind(char* name)
+{
+	int at=FcExtAt(name);
+	int n=at;
+	while(name[n]!=0)n++;
+	if((n>0)&&(name[n-1]=='~'))return FC_JUNK;
+	if((n==at)||(n-at>4))return FC_FILE;
+	char ext[5];
+	for(int k=0;k<=n-at;k++)ext[k]=LowerKey(name[at+k]);
+	for(int j=0;j<FC_EXTN;j++)
+		if(StrCmp(&ext[0],fcExtName[j])==0)return fcExtKind[j];
+	return FC_FILE;
 }
 
 int FcIsArchive(char* s)
 {
-	if(FcEndsWith(s,".zip"))return 1;
-	if(FcEndsWith(s,".tar"))return 1;
-	if(FcEndsWith(s,".gz"))return 1;
-	if(FcEndsWith(s,".tgz"))return 1;
-	if(FcEndsWith(s,".bz2"))return 1;
-	if(FcEndsWith(s,".xz"))return 1;
-	if(FcEndsWith(s,".zst"))return 1;
-	if(FcEndsWith(s,".7z"))return 1;
-	if(FcEndsWith(s,".rar"))return 1;
-	if(FcEndsWith(s,".deb"))return 1;
-	if(FcEndsWith(s,".rpm"))return 1;
-	return 0;
-}
-
-int FcIsMedia(char* s)
-{
-	if(FcEndsWith(s,".png"))return 1;
-	if(FcEndsWith(s,".jpg"))return 1;
-	if(FcEndsWith(s,".jpeg"))return 1;
-	if(FcEndsWith(s,".gif"))return 1;
-	if(FcEndsWith(s,".bmp"))return 1;
-	if(FcEndsWith(s,".svg"))return 1;
-	if(FcEndsWith(s,".svgz"))return 1;
-	if(FcEndsWith(s,".mp3"))return 1;
-	if(FcEndsWith(s,".wav"))return 1;
-	if(FcEndsWith(s,".ogg"))return 1;
-	if(FcEndsWith(s,".flac"))return 1;
-	if(FcEndsWith(s,".mp4"))return 1;
-	if(FcEndsWith(s,".mkv"))return 1;
-	if(FcEndsWith(s,".avi"))return 1;
-	if(FcEndsWith(s,".webm"))return 1;
-	return 0;
-}
-
-int FcIsJunk(char* s)
-{
-	if(FcEndsWith(s,"~"))return 1;
-	if(FcEndsWith(s,".bak"))return 1;
-	if(FcEndsWith(s,".tmp"))return 1;
-	if(FcEndsWith(s,".o"))return 1;
-	if(FcEndsWith(s,".swp"))return 1;
-	return 0;
+	return FcExtKind(s)==FC_ARCH;
 }
 
 // The colour of an entry: by type, then by name, as the panels of MC colour them.
@@ -771,10 +763,7 @@ int FcAttrOf(int isDir, int mark, char* name)
 	if(isDir)return FC_DIR;
 	if(mark=='*')return FC_EXEC;
 	if(mark!=' ')return FC_LINK;
-	if(FcIsArchive(name))return FC_ARCH;
-	if(FcIsMedia(name))return FC_MEDIA;
-	if(FcIsJunk(name))return FC_JUNK;
-	return FC_FILE;
+	return FcExtKind(name);
 }
 
 // Writes s into w columns at x, ending in } if it had to be cut, as MC does.
@@ -788,6 +777,22 @@ void FcCut(int x, int y, char* s, int at, int w)
 	}
 	TvTextN(x,y,s,at,w-1);
 	TvPut(x+w-1,y,'}',at);
+}
+
+// Writes s in w columns at x; a longer s shows its end after a ◄, as a path does.
+void FcTail(int x, int y, char* s, int at, int w)
+{
+	int cols=TvCols(s);
+	if(cols<=w)
+	{
+		TvText(x,y,s,at);
+		return;
+	}
+	int i=0;
+	for(int k=0;k<cols-w+1;k++)
+		TvUtf8(s,i);
+	TvPut(x,y,G_LEFT,at);
+	TvText(x+1,y,&s[i],at);
 }
 
 // Right-aligns s in w columns.
@@ -1826,7 +1831,8 @@ void FcCell(int p, int i, int x, int y, int w, int sizeX, int timeX, int cursor)
 	char name[256];
 	char mark[4];
 	char text[260];
-	int isDir=FcName(p,i,&name[0]);
+	// FcDrawPanel has made panel p the one the Ls calls read
+	int isDir=LsName(i,&name[0],256);
 	LsField(i,3,&mark[0],4);
 	int m=mark[0];
 	int marked=LsMarked(i);
@@ -1903,18 +1909,7 @@ void FcDrawPanel(int p, int x, int y, int w, int h)
 	int at=FC_FRAME;
 	if(active)at=FC_PATHON;
 	TvFill(x,y,w,1,' ',at);
-	int room=w-2;
-	int cols=TvCols(dir);
-	int i=0;
-	int px=x+1;
-	if(cols>room)
-	{
-		for(int k=0;k<cols-room+1;k++)
-			TvUtf8(dir,i);
-		TvPut(px,y,G_LEFT,at);
-		px++;
-	}
-	TvText(px,y,&dir[i],at);
+	FcTail(x+1,y,dir,at,w-2);
 	// the column headers
 	int sizeX=0;
 	int timeX=0;
@@ -1990,11 +1985,19 @@ void FcDrawPanel(int p, int x, int y, int w, int h)
 	if(sizeX>0)TvPut(sizeX,ly,0x2534,FC_FRAME);
 	if(timeX>0)TvPut(timeX,ly,0x2534,FC_FRAME);
 	if(fcBrief[p])TvPut(x+(w-1)/2,ly,0x2534,FC_FRAME);
-	char disk[64];
-	char shown[72];
-	if(FcDisk(dir,&disk[0],64))
+	// free space, at most once a second: the panels are drawn for every frame of a
+	// video, and statvfs of a stale network mount can take long
+	char* disk=&fcDiskText[p*64];
+	int now=term_ms();
+	if((fcDiskMs[p]<0)||(now-fcDiskMs[p]>=1000))
 	{
-		snprintf(&shown[0],72," %s ",&disk[0]);
+		if(!FcDisk(dir,disk,64))disk[0]=0;
+		fcDiskMs[p]=now;
+	}
+	char shown[72];
+	if(disk[0]!=0)
+	{
+		snprintf(&shown[0],72," %s ",disk);
 		int n=StrLen(&shown[0]);
 		if(n<w-2)TvText(x+(w-n)/2,ly,&shown[0],FC_FRAME);
 	}
@@ -4454,19 +4457,7 @@ void TrDraw(int win)
 	path[0]=0;
 	if(trN>0)TrPath(trCur,&path[0]);
 	// a long path shows its end, as panel headers do
-	int start=0;
-	int pw=t.w-4;
-	if(TvCols(&path[0])>pw)
-	{
-		while((path[start]!=0)&&(TvCols(&path[start])>pw-1))
-		{
-			start++;
-			while((path[start]&192)==128)start++;
-		}
-		TvPut(t.x+2,t.y+1,G_LEFT,FC_HEAD);
-		TvText(t.x+3,t.y+1,&path[start],FC_HEAD);
-	}
-	else TvText(t.x+2,t.y+1,&path[0],FC_HEAD);
+	FcTail(t.x+2,t.y+1,&path[0],FC_HEAD,t.w-4);
 	for(int k=1;k<t.w-1;k++)
 		TvPut(t.x+k,t.y+2,G_HORZ,FC_FRAME);
 	int rows=TrRows();
@@ -5063,19 +5054,7 @@ void DtDraw(int win)
 	path[0]=0;
 	if(dtVN>0)DtPath(dtVis[dtCur],&path[0],FC_PATH);
 	// a long path shows its end, as panel headers do
-	int start=0;
-	int pw=t.w-4;
-	if(TvCols(&path[0])>pw)
-	{
-		while((path[start]!=0)&&(TvCols(&path[start])>pw-1))
-		{
-			start++;
-			while((path[start]&192)==128)start++;
-		}
-		TvPut(t.x+2,t.y+2,G_LEFT,FC_FILE);
-		TvText(t.x+3,t.y+2,&path[start],FC_FILE);
-	}
-	else TvText(t.x+2,t.y+2,&path[0],FC_FILE);
+	FcTail(t.x+2,t.y+2,&path[0],FC_FILE,t.w-4);
 	for(int k=1;k<t.w-1;k++)
 		TvPut(t.x+k,t.y+3,G_HORZ,FC_FRAME);
 	int rows=DtRows();
@@ -5770,20 +5749,6 @@ void FcMarkGroup(int v)
 
 int FcQSMatch(char* name, char* pre, int n);
 
-// Where a name's extension starts: after its last dot, or at its end if it has none.
-int FcExtAt(char* name)
-{
-	int at=-1;
-	int i=0;
-	while(name[i]!=0)
-	{
-		if(name[i]=='.')at=i+1;
-		i++;
-	}
-	if(at<0)return i;
-	return at;
-}
-
 // Marks (v 1) or unmarks (v 0) the files whose extension is that of the file under
 // the cursor; upper and lower case are told apart as for the quick search.
 void FcMarkExt(int v)
@@ -5794,25 +5759,19 @@ void FcMarkExt(int v)
 	if(FcName(p,fcCur[p],&name[0]))return;   // a directory has no extension here
 	char ext[256];
 	int e=FcExtAt(&name[0]);
-	int noExt=1;
-	if(e>0)
-		if(name[e-1]=='.')noExt=0;
+	int noExt=!((e>0)&&(name[e-1]=='.'));
 	StrCpy(&ext[0],&name[e],256);
 	int n=StrLen(&ext[0]);
 	for(int i=0;i<fcCount[p];i++)
 	{
-		if(FcName(p,i,&name[0]))continue;
+		if(LsName(i,&name[0],256))continue;
 		int a=FcExtAt(&name[0]);
 		int dot=0;
 		if(a>0)dot=(name[a-1]=='.');
 		int same=0;
 		if(noExt)same=!dot;
 		else if(dot&&(StrLen(&name[a])==n))same=FcQSMatch(&name[a],&ext[0],n);
-		if(same)
-		{
-			FcUse(p);
-			LsMark(i,v);
-		}
+		if(same)LsMark(i,v);
 	}
 	tvDirty=1;
 }
@@ -5934,10 +5893,11 @@ int FcQSFind(int p, char* pre, int n)
 	int c=fcCount[p];
 	if(c==0)return -1;
 	char name[256];
+	FcUse(p);
 	for(int s=0;s<c;s++)
 	{
 		int k=(fcCur[p]+s)%c;
-		FcName(p,k,&name[0]);
+		LsName(k,&name[0],256);
 		if(FcIsUp(&name[0]))continue;
 		if(FcQSMatch(&name[0],pre,n))return k;
 	}
