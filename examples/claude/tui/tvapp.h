@@ -19,7 +19,7 @@
 #ifndef TVAPP_H
 #define TVAPP_H
 
-// Scinc's preprocessor mishandles nested conditionals, so each hook has a flat block.
+// Empty hooks for the ones a program does not define (TVAPP_DRAW etc.).
 #ifndef TVAPP_DRAW
 void TvAppDraw(int win){}
 #endif

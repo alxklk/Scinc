@@ -4641,14 +4641,6 @@ void EdInit()
 	vwCap=malloc(VW_MAXLINES*4);
 	vwState=malloc(VW_MAXLINES*4);
 	edClip=malloc(ED_CLIPMAX+1);
-	edFind[0]=0;
-	edRepl[0]=0;
-	for(int i=0;i<TV_MAXWIN;i++)
-	{
-		edHasLog[i]=0;
-		edCurHas[i]=0;
-		edCurN[i]=0;
-	}
 	HlInit();
 }
 

@@ -4,8 +4,7 @@
 // A program defines the TvApp* functions declared below, builds its menus and
 // status line, opens windows and calls TvRun(-1).
 //
-// Scinc notes: && and || evaluate both sides, so bounds are checked in a separate
-// if. Colours are VGA attributes, background<<4 | foreground, as in Turbo Vision.
+// Colours are VGA attributes, background<<4 | foreground, as in Turbo Vision.
 #ifndef TV_H
 #define TV_H
 
@@ -186,7 +185,7 @@ int TvBlinkOn()
 	tvBlinkDrawn=TvBlinkPhase();
 	return tvBlinkDrawn;
 }
-int tvVga[8];
+int tvVga[8]={0,4,2,6,1,5,3,7};
 
 // Colour themes. A cell keeps its VGA attribute and the theme decides the colours:
 // tvFg and tvBg hold 0xFFRRGGBB for the 16 foreground and background indices, kept
@@ -4091,10 +4090,7 @@ void TvDrawDesk()
 
 void TvRedraw()
 {
-	// a new redraw for TvShadowCell; the marks start cleared, as globals may not be
-	if(tvShadeGen==0)
-		for(int i=0;i<TV_CELLS;i++)
-			tvShadeG[i]=0;
+	// a new redraw for TvShadowCell
 	tvShadeGen++;
 	tvCurX=-1;
 	tvCurBig=0;
@@ -4292,8 +4288,7 @@ void DecodeCSI()
 	if(evKey==0)evType=EV_NONE;
 }
 
-// TV_GL (with TV_GFX) picks the OpenGL backend instead of the Graph one. The
-// choice is made with a marker, since #ifdef blocks must not nest here.
+// TV_GL (with TV_GFX) picks the OpenGL backend instead of the Graph one.
 #ifdef TV_GFX
 #ifndef TV_TERM_HINT
 #define TV_TERM_HINT "the terminal build of this program"
@@ -4315,14 +4310,9 @@ void TvNeedDisplay()
 }
 #endif
 
-#ifdef TV_GFX
-#define TV_GFX_GRAPH
-#endif
-#ifdef TV_GL
-#undef TV_GFX_GRAPH
+#if defined(TV_GL)
 #include "../tui/tvgl.h"
-#endif
-#ifdef TV_GFX_GRAPH
+#elif defined(TV_GFX)
 #include "../tui/tvgfx.h"
 #endif
 
@@ -6465,23 +6455,7 @@ int TvMessage(char* title, char* text, int askYesNo)
 
 void TvInit()
 {
-	for(int h=0;h<TV_HISTS;h++)
-		tvHistN[h]=0;
-	tvVga[0]=0;
-	tvVga[1]=4;
-	tvVga[2]=2;
-	tvVga[3]=6;
-	tvVga[4]=1;
-	tvVga[5]=5;
-	tvVga[6]=3;
-	tvVga[7]=7;
-	for(int i=0;i<TV_MAXWIN;i++)
-	{
-		tvWin[i].used=0;
-		tvWinDirty[i]=0;
-	}
-	for(int i=0;i<TV_MAXCTL;i++)
-		tvCtl[i].used=0;
+	// the rest of the state starts at 0, as globals do
 	for(int i=0;i<TV_CELLS;i++)
 	{
 		tvCh[i]=' ';

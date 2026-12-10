@@ -15,9 +15,9 @@
 #ifndef TVGFX_H
 #define TVGFX_H
 
-// Scinc's preprocessor loses track of an #ifdef nested in a skipped block, so these
-// settings use none: each mode sets GFX_CW first and the later ones see it is set.
-#ifdef TV_GFX_SMALL
+// The cell and font: 6x12 bitmap (TV_GFX_SMALL), 9x16 bitmap (TV_GFX_RASTER), or
+// the stroke font in 10x20.
+#if defined(TV_GFX_SMALL)
 #define TV_GFX_RASTER
 #define GFX_CW 6
 #define GFX_CH 12
@@ -25,20 +25,15 @@
 #define GFX_COLS 150
 #define GFX_ROWS 42
 #define GFX_FONT6
-#endif
-#ifdef TV_GFX_RASTER
-#define GFX_RASTER_ON
-#endif
-#ifndef GFX_RASTER_ON
-#define GFX_CW 10
-#define GFX_CH 20
-#define GFX_STROKE
-#endif
-#ifndef GFX_CW
+#elif defined(TV_GFX_RASTER)
 #define GFX_CW 9
 #define GFX_CH 16
 #define GFX_STEXT 1
 #define GFX_FONT9
+#else
+#define GFX_CW 10
+#define GFX_CH 20
+#define GFX_STROKE
 #endif
 #ifndef GFX_COLS
 #define GFX_COLS 100
@@ -70,7 +65,7 @@ int TvCheckDisplay()
 }
 int gfxHasDisplay=TvCheckDisplay();
 #include "../../ws.h"
-#ifdef GFX_RASTER_ON
+#ifdef TV_GFX_RASTER
 #include "../tui/tvrmap.h"
 #endif
 #ifdef GFX_FONT6

@@ -43,8 +43,6 @@ void TvAppPixels(int id, int* buf, int fullW, int fullH, int ox, int oy, int w, 
 
 #pragma STACK_SIZE 655360
 
-typedef char* pchar;
-
 #define W_CALC 2
 #define W_CAL 3
 #define W_ASCII 4
@@ -1865,12 +1863,11 @@ void SaverItems(int base)
 	TvMenuItem("R~a~ndom","",base+SV_RANDOM,0);
 }
 
-int main(int argc, pchar* argv)
+int main(int argc, char** argv)
 {
 	if(!TvStart(CM_QUIT))return 1;
 	EdInit();
 	StrCpy(&ctlName[0],"Scinc",64);
-	fdDir[0]=0;
 	PrefsLoad();
 #ifdef TV_GFX
 	if(prefScale>0)GfxSetScale(prefScale);

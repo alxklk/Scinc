@@ -42,8 +42,6 @@
 
 #pragma STACK_SIZE 655360
 
-typedef char* pchar;
-
 #define W_FC 60
 #define W_JOB 61
 #define W_ASK 62
@@ -219,36 +217,18 @@ int popEdit=-1;
 
 void ShowToggles();
 
+// What does not start at 0, as globals do.
 void FcInitState()
 {
 	for(int c=0;c<FC_MAXC;c++)
 	{
 		fcWinOf[c]=-1;
 		fcAct[c]=c*2;
-		fcReload[c]=0;
 	}
 	for(int p=0;p<FC_MAXP;p++)
-	{
-		fcDir[p*FC_PATH]=0;
-		fcCount[p]=0;
-		fcCur[p]=0;
-		fcTop[p]=0;
-		fcSort[p]=0;
-		fcBrief[p]=0;
 		fcStamp[p]=-1;
-		fcStkN[p]=0;
-	}
-	fcTermCmd[0]=0;
 	fcBarPos[0]=1;
 	fcBarPos[1]=1;
-	for(int i=0;i<TV_MAXWIN;i++)
-	{
-		fcView[i]=0;
-		fcLocked[i]=0;
-		fcSaveName[i*FC_PATH]=0;
-	}
-	for(int c=0;c<FC_CAPS;c++)
-		fcCapUsed[c]=0;
 }
 
 // Makes panel window c the current one.
@@ -999,24 +979,6 @@ void PvSetAspect()
 	tvDirty=1;
 }
 
-void PvInit()
-{
-	for(int s=0;s<PV_SLOTS;s++)
-	{
-		pvUsed[s]=0;
-		pvSeen[s]=0;
-		pvScale[s]=0.;
-		pvCX[s]=0.;
-		pvCY[s]=0.;
-		pvFrame[s]=0;
-		pvNext[s]=0;
-		pvGen[s]=0;
-		pvVid[s]=0;
-		pvPage[s]=0;
-		pvFitW[s]=0;
-		pvPath[s*FC_PATH]=0;
-	}
-}
 
 char* PvPathOf(int s)
 {
@@ -1783,20 +1745,6 @@ void FcDrawQuick(int p, int x, int y, int w, int h)
 	FcCut(x,y+h-1,&foot[0],FC_FILE,w);
 }
 
-void FcQInit()
-{
-	fcQArcPath[0]=0;
-	for(int p=0;p<FC_MAXP;p++)
-	{
-		fcQuick[p]=0;
-		fcQPath[p*FC_PATH]=0;
-		fcQKind[p]=0;
-		fcQScanSeen[p]=0;
-	}
-	fcQTextPath[0]=0;
-	fcQTextN=0;
-	fcQTextInfo=0;
-}
 
 // Panel p was read again: its files may have changed under the other's quick view.
 void FcQForget(int p)
@@ -4060,17 +4008,10 @@ int tsTrHas[TS_N];           // the slot's folder tree tables are allocated
 int tsDtHas[TS_N];           // and its JSON/XML tree tables
 int tsIsTree[TS_N];          // its window is a folder tree
 
-// Scinc fills memory with 0x12 at the start, so globals are not 0 until set.
 void TsInit()
 {
 	for(int s=0;s<TS_N;s++)
-	{
 		tsWin[s]=-1;
-		tsAge[s]=0;
-		tsTrHas[s]=0;
-		tsDtHas[s]=0;
-		tsIsTree[s]=0;
-	}
 }
 
 int TsOf(int win)
@@ -8064,14 +8005,12 @@ int PanelMenu(char* title, int p)
 	return first;
 }
 
-int main(int argc, pchar* argv)
+int main(int argc, char** argv)
 {
 	tvMenuKey=K_F9;   // as in Midnight Commander: F9 the menus, F10 quits
 	if(!TvStart(CM_QUIT))return 1;
 	EdInit();
 	FcInitState();
-	PvInit();
-	FcQInit();
 	FcBinFind();
 	DtFind();
 	TsInit();
