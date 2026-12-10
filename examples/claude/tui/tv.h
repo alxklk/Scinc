@@ -1913,9 +1913,8 @@ int TvHistKey(int id, int key)
 void TvHistKeep(int win)
 {
 	for(int i=0;i<TV_MAXCTL;i++)
-		if(tvCtl[i].used)
-			if((tvCtl[i].win==win)&&(tvCtl[i].type==C_INPUT)&&(tvCtl[i].hist>0))
-				TvHistAdd(tvCtl[i].hist,&tvCtl[i].text[0]);
+		if(tvCtl[i].used&&(tvCtl[i].win==win)&&(tvCtl[i].type==C_INPUT)&&(tvCtl[i].hist>0))
+			TvHistAdd(tvCtl[i].hist,&tvCtl[i].text[0]);
 }
 
 // The histories as lines "id<TAB>text", oldest first so that loading keeps the order.
@@ -2043,8 +2042,7 @@ int TvFreeNum(int self)
 	{
 		int taken=0;
 		for(int i=0;i<TV_MAXWIN;i++)
-			if(tvWin[i].used)
-				if((i!=self)&&(tvWin[i].num==n))taken=1;
+			if(tvWin[i].used&&(i!=self)&&(tvWin[i].num==n))taken=1;
 		if(!taken)found=n;
 	}
 	return found;
@@ -2064,8 +2062,7 @@ int TvNew(int type, char* title, int x, int y, int w, int h, int flags)
 		if(!tvWin[i].used)id=i;
 	if(id<0)return -1;
 	// an ordinary window must leave the last slots to modal dialogs
-	if(!(flags&WF_DIALOG))
-		if(TvOpenCount()>=TV_MAXNUM)return -1;
+	if((!(flags&WF_DIALOG))&&(TvOpenCount()>=TV_MAXNUM))return -1;
 	TWin& t=tvWin[id];
 	t.used=1;
 	t.type=type;
@@ -2114,11 +2111,9 @@ void TvClose(int id)
 	if(id<0)return;
 	if(!tvWin[id].used)return;
 	TvAppClosed(id);
-	if(comboCtl>=0)
-		if(tvCtl[comboCtl].win==id)comboCtl=-1;
+	if((comboCtl>=0)&&(tvCtl[comboCtl].win==id))comboCtl=-1;
 	for(int i=0;i<TV_MAXCTL;i++)
-		if(tvCtl[i].used)
-			if(tvCtl[i].win==id)tvCtl[i].used=0;
+		if(tvCtl[i].used&&(tvCtl[i].win==id))tvCtl[i].used=0;
 	int n=0;
 	for(int i=0;i<tvNZ;i++)
 	{
@@ -2168,8 +2163,7 @@ int TvAdd(int win, int type, int x, int y, int w, int h, char* text, int cmd)
 	c.hpos=-1;
 	c.anchor=0;
 	StrCpy(&c.text[0],text,200);
-	if(TvFocusable(type))
-		if(tvWin[win].focus<0)tvWin[win].focus=id;
+	if(TvFocusable(type)&&(tvWin[win].focus<0))tvWin[win].focus=id;
 	return id;
 }
 
@@ -2330,23 +2324,21 @@ void TvComboClose(int pick)
 	if(tvCtl[id].type==C_INPUT)
 	{
 		TCtl& c=tvCtl[id];
-		if(pick)
-			if((comboSel>=0)&&(comboSel<TvListCount(c)))
-			{
-				if(c.hpos==-1)StrCpy(&tvHistDraft[0],&c.text[0],200);
-				c.hpos=comboSel;
-				StrCpy(&c.text[0],TvHistAt(c.hist,comboSel),200);
-				c.val=StrLen(&c.text[0]);
-				c.top=0;
-			}
+		if(pick&&(comboSel>=0)&&(comboSel<TvListCount(c)))
+		{
+			if(c.hpos==-1)StrCpy(&tvHistDraft[0],&c.text[0],200);
+			c.hpos=comboSel;
+			StrCpy(&c.text[0],TvHistAt(c.hist,comboSel),200);
+			c.val=StrLen(&c.text[0]);
+			c.top=0;
+		}
 		return;
 	}
-	if(pick)
-		if(tvCtl[id].val!=comboSel)
-		{
-			tvCtl[id].val=comboSel;
-			TvChanged(tvCtl[id].win,id);
-		}
+	if(pick&&(tvCtl[id].val!=comboSel))
+	{
+		tvCtl[id].val=comboSel;
+		TvChanged(tvCtl[id].win,id);
+	}
 }
 
 void TvComboClamp()
@@ -2816,15 +2808,14 @@ void TvDrawWin(int id)
 	if(t.type==1001)TvKeysDrawInfo(id);
 	for(int i=0;i<TV_MAXCTL;i++)
 	{
-		if(tvCtl[i].used)
-			if(tvCtl[i].win==id)
-			{
-				clipX0=cx0;
-				clipY0=cy0;
-				clipX1=cx1;
-				clipY1=cy1;
-				TvDrawCtl(i,t);
-			}
+		if(tvCtl[i].used&&(tvCtl[i].win==id))
+		{
+			clipX0=cx0;
+			clipY0=cy0;
+			clipX1=cx1;
+			clipY1=cy1;
+			TvDrawCtl(i,t);
+		}
 	}
 }
 
@@ -3181,12 +3172,11 @@ int TvKeyParse(char* s)
 	{
 		if((k==128)&&(base<0))k=1000;
 		TvKeyBase(k,&b[0],24);
-		if(b[0]!=0)
-			if(TvKSame(&b[0],&s[i]))
-			{
-				base=k;
-				break;
-			}
+		if((b[0]!=0)&&TvKSame(&b[0],&s[i]))
+		{
+			base=k;
+			break;
+		}
 	}
 	if(base<0)return -1;
 	if((base>=1000)&&(base<2000))
@@ -3194,8 +3184,7 @@ int TvKeyParse(char* s)
 		if(base==K_BTAB)return base;
 		return base+mod*TV_KSHIFT;
 	}
-	if(base==K_TAB)
-		if(mod&MOD_SHIFT)return K_BTAB;
+	if((base==K_TAB)&&(mod&MOD_SHIFT))return K_BTAB;
 	if(mod&MOD_CTRL)
 	{
 		if((base>='a')&&(base<='z'))base=base-'a'+1;
@@ -3225,12 +3214,11 @@ int TvKeyClash(int i, int k, int& j)
 					j=o;
 					return 1;
 				}
-				if(TvKeyUnder(tvKc[o].ctx,tvKc[i].ctx)||TvKeyUnder(tvKc[i].ctx,tvKc[o].ctx))
-					if(!found)
-					{
-						j=o;
-						found=2;
-					}
+				if((TvKeyUnder(tvKc[o].ctx,tvKc[i].ctx)||TvKeyUnder(tvKc[i].ctx,tvKc[o].ctx))&&!found)
+				{
+					j=o;
+					found=2;
+				}
 			}
 	}
 	return found;
@@ -3282,8 +3270,7 @@ void TvKeysLoad()
 		if(ci<0)continue;
 		int e=-1;
 		for(int x=0;x<tvNKc;x++)
-			if(tvKc[x].ctx==tvKx[ci].ctx)
-				if(TvKSame(&tvKc[x].name[0],&line[sl+1]))e=x;
+			if((tvKc[x].ctx==tvKx[ci].ctx)&&TvKSame(&tvKc[x].name[0],&line[sl+1]))e=x;
 		if(e<0)continue;
 		for(int k=0;k<3;k++)
 			tvKc[e].key[k]=0;
@@ -3567,25 +3554,24 @@ int TvKeyReserved(int chord, char* why, int max)
 	else if((chord>K_ALT)&&(chord<K_ALT+128))
 	{
 		for(int i=0;i<tvNMenu;i++)
-			if(!tvMenu[i].popup)
-				if(HotChar(&tvMenu[i].title[0])==chord-K_ALT)
+			if(!tvMenu[i].popup&&(HotChar(&tvMenu[i].title[0])==chord-K_ALT))
+			{
+				char t[24];
+				int o=0;
+				int j=0;
+				while((tvMenu[i].title[j]!=0)&&(o<23))
 				{
-					char t[24];
-					int o=0;
-					int j=0;
-					while((tvMenu[i].title[j]!=0)&&(o<23))
+					if(tvMenu[i].title[j]!='~')
 					{
-						if(tvMenu[i].title[j]!='~')
-						{
-							t[o]=tvMenu[i].title[j];
-							o++;
-						}
-						j++;
+						t[o]=tvMenu[i].title[j];
+						o++;
 					}
-					t[o]=0;
-					snprintf(why,max,"it opens the %s menu",&t[0]);
-					return 1;
+					j++;
 				}
+				t[o]=0;
+				snprintf(why,max,"it opens the %s menu",&t[0]);
+				return 1;
+			}
 	}
 	return why[0]!=0;
 }
@@ -3739,8 +3725,7 @@ int TvBarCount();
 int TvNumWin(int n)
 {
 	for(int i=0;i<TV_MAXWIN;i++)
-		if(tvWin[i].used)
-			if(tvWin[i].num==n)return i;
+		if(tvWin[i].used&&(tvWin[i].num==n))return i;
 	return -1;
 }
 
@@ -4454,8 +4439,7 @@ int TvColsMeet(TCtl& a, TCtl& b)
 
 int TvTallCtl(TCtl& c)
 {
-	if((c.type==C_LIST)||(c.type==C_VIEW))
-		if(c.h>=3)return 1;
+	if(((c.type==C_LIST)||(c.type==C_VIEW))&&(c.h>=3))return 1;
 	return 0;
 }
 
@@ -4513,8 +4497,7 @@ void TvDlgAnchors(int win)
 				if(right)c.anchor=c.anchor|8;
 				else if((c.type==C_BUTTON)&&(c.y>=low))c.anchor=c.anchor|16;
 			}
-			if(!(c.anchor&2))
-				if(down)c.anchor=c.anchor|4;
+			if((!(c.anchor&2))&&down)c.anchor=c.anchor|4;
 		}
 	}
 }
@@ -4731,28 +4714,24 @@ void TvCommand(int cmd)
 	else if(cmd==CM_ZOOM)TvZoom(top);
 	else if(cmd==CM_CLOSE)
 	{
-		if(top>=0)
-			if(TvAppCanClose(top))TvClose(top);
+		if((top>=0)&&TvAppCanClose(top))TvClose(top);
 	}
 	else if(cmd==CM_CASCADE)TvCascade();
 	else if(cmd==CM_TILE)TvTile();
 	else if(cmd==CM_MENU)TvOpenMenu(0);
 	else if(cmd==CM_KEYS)
 	{
-		if(top>=0)
-			if(tvWin[top].modal)return;
+		if((top>=0)&&tvWin[top].modal)return;
 		TvKeysDialog();
 	}
 	else if(cmd==CM_WINLIST)
 	{
-		if(top>=0)
-			if(tvWin[top].modal)return;
+		if((top>=0)&&tvWin[top].modal)return;
 		TvWinList();
 	}
 	else if((cmd>=CM_WINGO)&&(cmd<CM_WINGO+TV_MAXWIN))
 	{
-		if(top>=0)
-			if(tvWin[top].modal)return;
+		if((top>=0)&&tvWin[top].modal)return;
 		if(tvWin[cmd-CM_WINGO].used)TvToFront(cmd-CM_WINGO);
 	}
 	else TvAppCommand(cmd);
@@ -4779,9 +4758,8 @@ void TvSelect(int win, int id)
 	else if(c.type==C_RADIO)
 	{
 		for(int i=0;i<TV_MAXCTL;i++)
-			if(tvCtl[i].used)
-				if((tvCtl[i].win==win)&&(tvCtl[i].type==C_RADIO)&&(tvCtl[i].group==c.group))
-					tvCtl[i].val=0;
+			if(tvCtl[i].used&&(tvCtl[i].win==win)&&(tvCtl[i].type==C_RADIO)&&(tvCtl[i].group==c.group))
+				tvCtl[i].val=0;
 		c.val=1;
 		if(c.cmd!=0)TvChanged(win,id);
 	}
@@ -4800,13 +4778,12 @@ void TvFocusStep(int win, int dir)
 	for(int k=0;k<TV_MAXCTL;k++)
 	{
 		i=(i+dir+TV_MAXCTL)%TV_MAXCTL;
-		if(tvCtl[i].used)
-			if((tvCtl[i].win==win)&&TvFocusable(tvCtl[i].type))
-			{
-				t.focus=i;
-				tvDirty=1;
-				return;
-			}
+		if(tvCtl[i].used&&(tvCtl[i].win==win)&&TvFocusable(tvCtl[i].type))
+		{
+			t.focus=i;
+			tvDirty=1;
+			return;
+		}
 	}
 }
 
@@ -4954,12 +4931,11 @@ int TvCtlKey(int win, int key)
 int TvFireDefault(int win)
 {
 	for(int i=0;i<TV_MAXCTL;i++)
-		if(tvCtl[i].used)
-			if((tvCtl[i].win==win)&&tvCtl[i].isDefault)
-			{
-				TvFire(win,i);
-				return 1;
-			}
+		if(tvCtl[i].used&&(tvCtl[i].win==win)&&tvCtl[i].isDefault)
+		{
+			TvFire(win,i);
+			return 1;
+		}
 	return 0;
 }
 
@@ -4977,12 +4953,11 @@ int TvDialogKey(int win, int key)
 	if((key==K_UP)||(key==K_LEFT)){if(t.focus>=0){TvFocusStep(win,-1);return 1;}}
 	if(key==K_ENTER)
 	{
-		if(t.focus>=0)
-			if(tvCtl[t.focus].type==C_BUTTON)
-			{
-				TvFire(win,t.focus);
-				return 1;
-			}
+		if((t.focus>=0)&&(tvCtl[t.focus].type==C_BUTTON))
+		{
+			TvFire(win,t.focus);
+			return 1;
+		}
 		return TvFireDefault(win);
 	}
 	// hot letters: Alt+letter anywhere, the bare letter unless typing in a field
@@ -4992,29 +4967,26 @@ int TvDialogKey(int win, int key)
 	else if(key<127)
 	{
 		letter=LowerKey(key);
-		if(t.focus>=0)
-			if(tvCtl[t.focus].type==C_INPUT)letter=0;
+		if((t.focus>=0)&&(tvCtl[t.focus].type==C_INPUT))letter=0;
 	}
 	if(letter!=0)
 	{
 		for(int i=0;i<TV_MAXCTL;i++)
-			if(tvCtl[i].used)
-				if(tvCtl[i].win==win)
-					if(HotChar(&tvCtl[i].text[0])==letter)
-					{
-						if(tvCtl[i].type==C_LABEL)
-						{
-							// a label moves the focus to the control after it
-							t.focus=i;
-							TvFocusStep(win,1);
-						}
-						else
-						{
-							t.focus=i;
-							TvSelect(win,i);
-						}
-						return 1;
-					}
+			if(tvCtl[i].used&&(tvCtl[i].win==win)&&(HotChar(&tvCtl[i].text[0])==letter))
+			{
+				if(tvCtl[i].type==C_LABEL)
+				{
+					// a label moves the focus to the control after it
+					t.focus=i;
+					TvFocusStep(win,1);
+				}
+				else
+				{
+					t.focus=i;
+					TvSelect(win,i);
+				}
+				return 1;
+			}
 	}
 	return 0;
 }
@@ -5024,15 +4996,14 @@ int TvCtlAt(int win, int mx, int my)
 	TWin& t=tvWin[win];
 	for(int i=0;i<TV_MAXCTL;i++)
 	{
-		if(tvCtl[i].used)
-			if((tvCtl[i].win==win)&&TvFocusable(tvCtl[i].type))
-			{
-				TCtl& c=tvCtl[i];
-				int x=t.x+c.x;
-				int y=t.y+c.y;
-				if((mx>=x)&&(mx<x+c.w)&&(my>=y)&&(my<y+c.h))
-					return i;
-			}
+		if(tvCtl[i].used&&(tvCtl[i].win==win)&&TvFocusable(tvCtl[i].type))
+		{
+			TCtl& c=tvCtl[i];
+			int x=t.x+c.x;
+			int y=t.y+c.y;
+			if((mx>=x)&&(mx<x+c.w)&&(my>=y)&&(my<y+c.h))
+				return i;
+		}
 	}
 	return -1;
 }
@@ -5375,12 +5346,11 @@ int TvMenuMouse(int ev)
 			for(int n=1;n<=TV_MAXNUM;n++)
 			{
 				int x=TvBarNumX(n);
-				if(x>=0)
-					if((evX==x)||((tvBarStep==2)&&(evX==x-1)))
-					{
-						TvToFront(TvNumWin(n));
-						return 1;
-					}
+				if((x>=0)&&((evX==x)||((tvBarStep==2)&&(evX==x-1))))
+				{
+					TvToFront(TvNumWin(n));
+					return 1;
+				}
 			}
 		if(menuOpen<0)return 1;
 	}
@@ -5395,15 +5365,14 @@ int TvMenuMouse(int ev)
 		if((evX>=x)&&(evX<x+w)&&(evY>=y)&&(evY<y+h))
 		{
 			int i=evY-y-1;
-			if((evX>x)&&(evX<x+w-1)&&(i>=0)&&(i<h-2))
-				if(tvItem[tvMenu[menuSub].first+i].text[0]!=0)
-				{
-					subSel=i;
-					tvDirty=1;
-					if(ev!=EV_MUP)popArmed=1;
-					else if(popArmed||!tvMenu[menuOpen].popup)
-						TvMenuPick();
-				}
+			if((evX>x)&&(evX<x+w-1)&&(i>=0)&&(i<h-2)&&(tvItem[tvMenu[menuSub].first+i].text[0]!=0))
+			{
+				subSel=i;
+				tvDirty=1;
+				if(ev!=EV_MUP)popArmed=1;
+				else if(popArmed||!tvMenu[menuOpen].popup)
+					TvMenuPick();
+			}
 			return 1;
 		}
 	}
@@ -5445,8 +5414,7 @@ int TvFramePart(int win, int x, int y)
 	int rx=x-t.x;
 	if(y!=t.y)return 0;
 	if((rx>=2)&&(rx<=4))return 1;
-	if(t.flags&WF_RESIZE)
-		if((rx>=t.w-5)&&(rx<=t.w-3))return 2;
+	if((t.flags&WF_RESIZE)&&(rx>=t.w-5)&&(rx<=t.w-3))return 2;
 	return 0;
 }
 
@@ -5500,8 +5468,7 @@ void TvMouse()
 		int win=TvWinAt(evX,evY);
 		if(win<0)return;
 		int top=TvTop();
-		if(tvWin[top].modal)
-			if(win!=top)return;
+		if(tvWin[top].modal&&(win!=top))return;
 		TWin& t=tvWin[win];
 		int c=TvCtlAt(win,evX,evY);
 		tvDirty=1;
@@ -5544,15 +5511,13 @@ void TvMouse()
 				if(side>0)TvSnap(win,side);
 			}
 			if(!pressedInside)return;
-			if(mode==3)
-				if(tvCtl[ctl].used)TvSelect(win,ctl);
-			if(mode==7)
-				if(tvWin[win].used)
-				{
-					if(ctl==2)TvZoom(win);
-					else if(tvWin[win].modal)tvWin[win].result=CM_CANCEL;
-					else if(TvAppCanClose(win))TvClose(win);
-				}
+			if((mode==3)&&tvCtl[ctl].used)TvSelect(win,ctl);
+			if((mode==7)&&tvWin[win].used)
+			{
+				if(ctl==2)TvZoom(win);
+				else if(tvWin[win].modal)tvWin[win].result=CM_CANCEL;
+				else if(TvAppCanClose(win))TvClose(win);
+			}
 			if(mode==8)
 			{
 				if(evY==tvH-1)TvStatusPress(ctl);
@@ -5660,9 +5625,8 @@ void TvMouse()
 	int top=TvTop();
 	int modal=0;
 	if(top>=0)modal=tvWin[top].modal;
-	if(!modal)
-		if(TvMenuMouse(ev))
-			return;
+	if(!modal&&TvMenuMouse(ev))
+		return;
 	if(ev!=EV_MDOWN)
 		return;
 	tvDirty=1;
@@ -5673,12 +5637,10 @@ void TvMouse()
 		int win=TvWinAt(evX,evY);
 		if(win<0)
 		{
-			if(!modal)
-				if(tvDeskPopup>=0)TvOpenPopup(tvDeskPopup,evX,evY);
+			if(!modal&&(tvDeskPopup>=0))TvOpenPopup(tvDeskPopup,evX,evY);
 			return;
 		}
-		if(modal)
-			if(win!=top)return;
+		if(modal&&(win!=top))return;
 		TvToFront(win);
 		TWin& t=tvWin[win];
 		int rx=evX-t.x;
@@ -5690,9 +5652,7 @@ void TvMouse()
 	if(evY==tvH-1)
 	{
 		int item=TvStatusAt(evX);
-		if(item>=0)
-			if(modal)
-				if(tvStatus[item].cmd!=0)item=-1;
+		if((item>=0)&&modal&&(tvStatus[item].cmd!=0))item=-1;
 		if(item>=0)
 		{
 			dragMode=8;
@@ -5704,8 +5664,7 @@ void TvMouse()
 	}
 	int win=TvWinAt(evX,evY);
 	if(win<0)return;
-	if(modal)
-		if(win!=top)return;
+	if(modal&&(win!=top))return;
 	TvToFront(win);
 	TWin& t=tvWin[win];
 	int rx=evX-t.x;
@@ -5800,12 +5759,11 @@ void TvKey()
 {
 	int key=evKey;
 	tvDirty=1;
-	if(tvCapWin>=0)
-		if(TvTop()==tvCapWin)
-		{
-			TvCaptureKey(key);
-			return;
-		}
+	if((tvCapWin>=0)&&(TvTop()==tvCapWin))
+	{
+		TvCaptureKey(key);
+		return;
+	}
 	if(comboCtl>=0)
 	{
 		TvComboKey(key);
@@ -5844,17 +5802,15 @@ void TvKey()
 			if((letter>='1')&&(letter<='9'))
 			{
 				for(int i=0;i<TV_MAXWIN;i++)
-					if(tvWin[i].used)
-						if(tvWin[i].num==letter-'0')
-						{
-							TvToFront(i);
-							return;
-						}
+					if(tvWin[i].used&&(tvWin[i].num==letter-'0'))
+					{
+						TvToFront(i);
+						return;
+					}
 			}
 		}
 		// a window that is taking typed text (as a search) sees keys before the map
-		if((tvKeyGrab>=0)&&(tvKeyGrab==top))
-			if(TvAppKey(top,key))return;
+		if((tvKeyGrab>=0)&&(tvKeyGrab==top)&&TvAppKey(top,key))return;
 		int kc=TvKeyFind(TvKeyCtxNow(),TvChordOf(key,evMod));
 		if(kc>=0)
 		{
@@ -5976,9 +5932,8 @@ int TvRun(int stopWin)
 	while(tvRunning)
 	{
 		TvNumberWindows();
-		if(stopWin>=0)
-			if(tvWin[stopWin].result!=0)
-				return tvWin[stopWin].result;
+		if((stopWin>=0)&&(tvWin[stopWin].result!=0))
+			return tvWin[stopWin].result;
 		// while keys are queued up, catch up on them first and redraw now and then
 		if(tvDirty&&!tvScreenTaken)
 		{
@@ -6482,8 +6437,7 @@ void TvInit()
 		tvTrueColor=0;
 	}
 	char term[40];
-	if(run_env("TERM",&term[0],40))
-		if((term[0]=='l')&&(term[1]=='i')&&(term[2]=='n')&&(term[3]=='u')&&(term[4]=='x'))tvUnder=0;
+	if(run_env("TERM",&term[0],40)&&(term[0]=='l')&&(term[1]=='i')&&(term[2]=='n')&&(term[3]=='u')&&(term[4]=='x'))tvUnder=0;
 	char under[8];
 	if(run_env("TV_UNDERLINE",&under[0],8))
 	{

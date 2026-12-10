@@ -447,34 +447,30 @@ int CfFindLoops()
 	int kind=1;
 	for(int i=0;i<CF_N;i++)
 	{
-		if(cfOcc[i])
-			if(cfMark[i]==0)
-				if(cfMask[i]!=0)
+		if(cfOcc[i]&&(cfMark[i]==0)&&(cfMask[i]!=0))
+		{
+			int n=CfNetwork(i,2);
+			int closed=0;
+			if((cfOpenEnds==0)&&(cfLinks>=n))closed=1;
+			int burn=closed;
+			if((cfMode==CF_WIRES)&&(n>=CF_LONG))burn=1;
+			if(burn)
+			{
+				// keep its cells marked for burning
+				for(int k=0;k<n;k++)
+					cfMark[cfQueue[k]]=1;
+				total+=n;
+				found++;
+				if(closed)pts+=10*n*n;
+				else
 				{
-					int n=CfNetwork(i,2);
-					int closed=0;
-					if(cfOpenEnds==0)
-						if(cfLinks>=n)closed=1;
-					int burn=closed;
-					if(cfMode==CF_WIRES)
-						if(n>=CF_LONG)burn=1;
-					if(burn)
-					{
-						// keep its cells marked for burning
-						for(int k=0;k<n;k++)
-							cfMark[cfQueue[k]]=1;
-						total+=n;
-						found++;
-						if(closed)pts+=10*n*n;
-						else
-						{
-							pts+=5*n*n;
-							kind=2;
-						}
-						cfLoops++;
-						cfFuses++;
-					}
+					pts+=5*n*n;
+					kind=2;
 				}
+				cfLoops++;
+				cfFuses++;
+			}
+		}
 	}
 	for(int i=0;i<CF_N;i++)
 		if(cfMark[i]!=1)cfMark[i]=0;
@@ -503,13 +499,12 @@ int CfFuseBurn(int f)
 		if((x>=0)&&(x<CF_W)&&(y>=0)&&(y<CF_H))
 		{
 			int j=y*CF_W+x;
-			if(cfOcc[j])
-				if(cfMark[j]==0)
-				{
-					int n=CfNetwork(j,2);
-					for(int k=0;k<n;k++)
-						cfMark[cfQueue[k]]=1;
-				}
+			if(cfOcc[j]&&(cfMark[j]==0))
+			{
+				int n=CfNetwork(j,2);
+				for(int k=0;k<n;k++)
+					cfMark[cfQueue[k]]=1;
+			}
 		}
 	}
 	int total=0;
@@ -779,8 +774,7 @@ void CfDraw(int win)
 	TvText(px,y0,"SCORE",0x70);
 	snprintf(&s[0],32,"%i",cfScore);
 	TvText(px,y0+1,&s[0],0x71);
-	if(cfLast[0]!=0)
-		if(term_ms()<cfLastEnd)TvText(px,y0+2,&cfLast[0],0x74);
+	if((cfLast[0]!=0)&&(term_ms()<cfLastEnd))TvText(px,y0+2,&cfLast[0],0x74);
 	TvText(px,y0+3,"BEST",0x70);
 	snprintf(&s[0],32,"%i",cfBest);
 	TvText(px,y0+4,&s[0],0x71);
@@ -905,9 +899,8 @@ int CfKey(int win, int key)
 
 int CfMouse(int win, int ev, int x, int y)
 {
-	if(ev==EV_MDOWN)
-		if(cfState==CF_OVER)
-			CfNewGame();
+	if((ev==EV_MDOWN)&&(cfState==CF_OVER))
+		CfNewGame();
 	return 1;
 }
 
@@ -922,12 +915,11 @@ void CfTick()
 		cfNextDrop=now+CfDropMs();
 		tvDirty=1;
 	}
-	if(cfLast[0]!=0)
-		if(now>=cfLastEnd)
-		{
-			cfLast[0]=0;
-			tvDirty=1;
-		}
+	if((cfLast[0]!=0)&&(now>=cfLastEnd))
+	{
+		cfLast[0]=0;
+		tvDirty=1;
+	}
 	if(cfHeld||cfPaused)return;
 	if(cfState==CF_FLASH)
 	{

@@ -219,8 +219,7 @@ void GfxPixels()
 			for(int x=r[4];x<r[6];x++)
 			{
 				int i=y*TV_MAXW+x;
-				if((tvCh[i]!=tvPrevCh[i])||(tvAt[i]!=tvPrevAt[i]))
-					if(TvIsPixCell(tvCh[i],tvAt[i]))need=1;
+				if(((tvCh[i]!=tvPrevCh[i])||(tvAt[i]!=tvPrevAt[i]))&&TvIsPixCell(tvCh[i],tvAt[i]))need=1;
 			}
 	}
 	if(!need)return;
@@ -1029,12 +1028,11 @@ void GfxEvent(SScincEvent& e)
 		int osx=evSubX;
 		int osy=evSubY;
 		GfxMouseAt(e.x,e.y);
-		if(gfxBtn>=0)
-			if((evX!=ox)||(evY!=oy)||(tvPixDrag&&((evSubX!=osx)||(evSubY!=osy))))
-			{
-				evBtn=gfxBtn;
-				evType=EV_MDRAG;
-			}
+		if((gfxBtn>=0)&&((evX!=ox)||(evY!=oy)||(tvPixDrag&&((evSubX!=osx)||(evSubY!=osy)))))
+		{
+			evBtn=gfxBtn;
+			evType=EV_MDRAG;
+		}
 		if((gfxBtn<0)&&((evX!=ox)||(evY!=oy)))evType=EV_MMOVE;
 		return;
 	}

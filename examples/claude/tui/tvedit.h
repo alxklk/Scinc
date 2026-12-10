@@ -121,8 +121,7 @@ void HlIndex(char* words, int base)
 	while(words[i]!=0)
 	{
 		int c=words[i];
-		if(atStart)
-			if(hlFirst[base+c]<0)hlFirst[base+c]=i;
+		if(atStart&&(hlFirst[base+c]<0))hlFirst[base+c]=i;
 		atStart=(c=='|');
 		i++;
 	}
@@ -192,12 +191,11 @@ int HlNumber(int start, int i)
 		int e=vwText[i];
 		hlAt[i-start]=HL_NUMBER;
 		i++;
-		if((e=='e')||(e=='E'))
-			if((vwText[i]=='-')||(vwText[i]=='+'))
-			{
-				hlAt[i-start]=HL_NUMBER;
-				i++;
-			}
+		if(((e=='e')||(e=='E'))&&((vwText[i]=='-')||(vwText[i]=='+')))
+		{
+			hlAt[i-start]=HL_NUMBER;
+			i++;
+		}
 	}
 	return i;
 }
@@ -318,8 +316,7 @@ int HlLineC(int start, int state)
 	}
 	if(state==HS_COMMENT)return HS_COMMENT;
 	int continued=0;
-	if(i>start)
-		if(vwText[i-1]==92)continued=1;
+	if((i>start)&&(vwText[i-1]==92))continued=1;
 	if(continued)
 	{
 		if(inString&&(quote=='"')&&!pre)return HS_STRING;
@@ -415,8 +412,7 @@ int HlLinePy(int start, int state)
 				}
 				if(all)at=HL_STRING;
 			}
-			if(at==HL_TEXT)
-				if(HlIsKeyword(LANG_PY,p,i-p))at=HL_KEYWORD;
+			if((at==HL_TEXT)&&HlIsKeyword(LANG_PY,p,i-p))at=HL_KEYWORD;
 			for(int k=p;k<i;k++)
 				hlAt[k-start]=at;
 		}
@@ -837,9 +833,8 @@ void VwOpenLines(int at, int k)
 	memmove(&vwState[at+k],&vwState[at],size);
 	vwLineN=vwLineN+k;
 	for(int i=0;i<TV_MAXWIN;i++)
-		if(tvWin[i].used)
-			if((tvWin[i].type==W_VIEW)&&(tvWin[i].c>=at))
-				tvWin[i].c=tvWin[i].c+k;
+		if(tvWin[i].used&&(tvWin[i].type==W_VIEW)&&(tvWin[i].c>=at))
+			tvWin[i].c=tvWin[i].c+k;
 }
 
 void VwCloseLines(int at, int k)
@@ -851,9 +846,8 @@ void VwCloseLines(int at, int k)
 	memmove(&vwState[at],&vwState[at+k],size);
 	vwLineN=vwLineN-k;
 	for(int i=0;i<TV_MAXWIN;i++)
-		if(tvWin[i].used)
-			if((tvWin[i].type==W_VIEW)&&(tvWin[i].c>at))
-				tvWin[i].c=tvWin[i].c-k;
+		if(tvWin[i].used&&(tvWin[i].type==W_VIEW)&&(tvWin[i].c>at))
+			tvWin[i].c=tvWin[i].c-k;
 }
 
 // Adds a line at the end of the newest window. Returns 0 if it does not fit.
@@ -892,8 +886,7 @@ void EdRehl(TWin& t, int y)
 		vwState[t.c+y]=state;
 		state=HlLine(t.f,vwLine[t.c+y],state);
 		y++;
-		if(y<t.d)
-			if(vwState[t.c+y]==state)break;
+		if((y<t.d)&&(vwState[t.c+y]==state))break;
 	}
 }
 
@@ -1125,8 +1118,7 @@ void EdUndoTrim(int win, int needText)
 	{
 		int group=edGroup;
 		int partOfGroup=0;
-		if(e.recN>0)
-			if(rec[(e.recN-1)*R_SIZE+R_GROUP]==group)partOfGroup=1;
+		if((e.recN>0)&&(rec[(e.recN-1)*R_SIZE+R_GROUP]==group))partOfGroup=1;
 		EdUndoClear(e);
 		if(partOfGroup)
 		{
@@ -1425,22 +1417,21 @@ void EdWrapLine(int i, int cols)
 		int c=TvUtf8(vwText,q);
 		int next=col+1;
 		if(c==9)next=(col/edTab+1)*edTab;
-		if((next-rowCol>cols)&&(edRowN<4096))
-			if(p-start>edRowAt[edRowN-1])
+		if((next-rowCol>cols)&&(edRowN<4096)&&(p-start>edRowAt[edRowN-1]))
+		{
+			int at=p-start;
+			int atCol=col;
+			if(brk>edRowAt[edRowN-1])
 			{
-				int at=p-start;
-				int atCol=col;
-				if(brk>edRowAt[edRowN-1])
-				{
-					at=brk;
-					atCol=brkCol;
-				}
-				edRowAt[edRowN]=at;
-				edRowCol[edRowN]=atCol;
-				edRowN++;
-				rowCol=atCol;
-				brk=-1;
+				at=brk;
+				atCol=brkCol;
 			}
+			edRowAt[edRowN]=at;
+			edRowCol[edRowN]=atCol;
+			edRowN++;
+			rowCol=atCol;
+			brk=-1;
+		}
 		if((c==' ')||(c==9))
 		{
 			brk=q-start;
@@ -1467,8 +1458,7 @@ int EdRowOf(int x)
 int EdByteInRow(int i, int r, int want)
 {
 	int x=EdByteAt(i,edRowCol[r]+want);
-	if(r+1<edRowN)
-		if(x>=edRowAt[r+1])x=TvPrevChar(&vwText[vwLine[i]],edRowAt[r+1]);
+	if((r+1<edRowN)&&(x>=edRowAt[r+1]))x=TvPrevChar(&vwText[vwLine[i]],edRowAt[r+1]);
 	return x;
 }
 
@@ -1598,11 +1588,8 @@ void EdFindBracketsNow(int win)
 	int i=t.c+e.cy;
 	int start=vwLine[i];
 	int x=-1;
-	if(e.cx<vwLen[i])
-		if(EdBracket(vwText[start+e.cx]))x=e.cx;
-	if(x<0)
-		if(e.cx>0)
-			if(EdBracket(vwText[start+e.cx-1]))x=e.cx-1;
+	if((e.cx<vwLen[i])&&EdBracket(vwText[start+e.cx]))x=e.cx;
+	if((x<0)&&(e.cx>0)&&EdBracket(vwText[start+e.cx-1]))x=e.cx-1;
 	if(x<0)return;
 	if(t.f)
 	{
@@ -1706,8 +1693,7 @@ void EdMoveTo(int win, int y, int x, int extend)
 	else e.sel=0;
 	e.cy=y;
 	e.cx=x;
-	if(e.sel)
-		if((e.ay==y)&&(e.ax==x))e.sel=0;
+	if(e.sel&&(e.ay==y)&&(e.ax==x))e.sel=0;
 	e.lastKind=0;
 	EdReveal(win);
 }
@@ -1940,8 +1926,7 @@ int EdBlockDelete(int win)
 	for(int y=edBY1;y<=edBY2;y++)
 	{
 		EdBlockBytes(t,y);
-		if(edB2>edB1)
-			if(!EdDelete(win,y,edB1,y,edB2))return 0;
+		if((edB2>edB1)&&!EdDelete(win,y,edB1,y,edB2))return 0;
 	}
 	int x=EdByteAt(t.c+edBY1,edBC1);
 	EdSetCursor(win,edBY1,x);
@@ -1982,8 +1967,7 @@ int EdBlockPaste(int win, char* s, int n)
 			if(!EdInsert(win,y,vwLen[t.c+y],&pad[0],k))return 0;
 			at=vwLen[t.c+y];
 		}
-		if(j>i)
-			if(!EdInsert(win,y,at,&s[i],j-i))return 0;
+		if((j>i)&&!EdInsert(win,y,at,&s[i],j-i))return 0;
 		y++;
 		i=j+1;
 	}
@@ -2138,8 +2122,7 @@ void EdEnter(int win)
 		{
 			int c=vwText[p+b];
 			int skip=(c==' ')||(c==9);
-			if(t.f==LANG_PY)
-				if(hlAt[b]==HL_COMMENT)skip=1;
+			if((t.f==LANG_PY)&&(hlAt[b]==HL_COMMENT))skip=1;
 			if(!skip)break;
 			b--;
 		}
@@ -2318,8 +2301,7 @@ int EdClipFetch()
 	if(n>=0)
 	{
 		edClipN=n;
-		if(edClipBlock)
-			if(EdSum(edClip,n)!=edClipSum)edClipBlock=0;
+		if(edClipBlock&&(EdSum(edClip,n)!=edClipSum))edClipBlock=0;
 	}
 	return 1;
 }
@@ -2343,8 +2325,7 @@ int EdBase(char* path)
 int EdAbsPath(char* path, char* out)
 {
 	int r=fs_abspath(path,out,ED_PATH);
-	if(r>=0)
-		if(StrLen(out)>=ED_PATH-1)return -2;
+	if((r>=0)&&(StrLen(out)>=ED_PATH-1))return -2;
 	return r;
 }
 
@@ -2438,22 +2419,21 @@ int EdNewFile(char* path)
 int EdFindPath(char* path)
 {
 	for(int i=0;i<TV_MAXWIN;i++)
-		if(tvWin[i].used)
-			if(tvWin[i].type==W_VIEW)
+		if(tvWin[i].used&&(tvWin[i].type==W_VIEW))
+		{
+			char* other=&ed[i].path[0];
+			int k=0;
+			int same=(other[0]!=0);
+			while(same)
 			{
-				char* other=&ed[i].path[0];
-				int k=0;
-				int same=(other[0]!=0);
-				while(same)
-				{
-					int a=other[k];
-					int b=path[k];
-					if(a!=b)same=0;
-					if((a==0)||(b==0))break;
-					k++;
-				}
-				if(same)return i;
+				int a=other[k];
+				int b=path[k];
+				if(a!=b)same=0;
+				if((a==0)||(b==0))break;
+				k++;
 			}
+			if(same)return i;
+		}
 	return -1;
 }
 
@@ -2522,8 +2502,7 @@ int OpenFile(char* name)
 			if(!atEnd)
 			{
 				int cr=0;
-				if(len>0)
-					if(vwSpare[i-1]==13)cr=1;
+				if((len>0)&&(vwSpare[i-1]==13))cr=1;
 				if(cr)
 				{
 					len--;
@@ -2596,9 +2575,7 @@ int EdWriteTo(int win, char* path)
 	{
 		int i=t.c+y;
 		if(!fs_save_write(&vwText[vwLine[i]],vwLen[i]))ok=0;
-		if(ok)
-			if(y<t.d-1)
-				if(!fs_save_write(&nl[0],nlN))ok=0;
+		if(ok&&(y<t.d-1)&&!fs_save_write(&nl[0],nlN))ok=0;
 		if(!ok)break;
 	}
 	if(!fs_save_end(ok))ok=0;
@@ -2644,9 +2621,8 @@ int EdSave(int win)
 	if(e.stamp>=0)
 	{
 		int now=fs_stamp(&e.path[0]);
-		if((now>=0)&&(now!=e.stamp))
-			if(TvMessage("Save","The file has changed on disk since it was read.\nOverwrite those changes?",1)!=CM_YES)
-				return 0;
+		if((now>=0)&&(now!=e.stamp)&&(TvMessage("Save","The file has changed on disk since it was read.\nOverwrite those changes?",1)!=CM_YES))
+			return 0;
 	}
 	return EdSaveAs(win,&e.path[0]);
 }
@@ -2670,12 +2646,11 @@ int EdCanQuit()
 {
 	int asked=0;
 	for(int i=0;i<TV_MAXWIN;i++)
-		if(tvWin[i].used)
-			if((tvWin[i].type==W_VIEW)&&EdModified(i))
-			{
-				asked=1;
-				if(!EdCanClose(i))return 0;
-			}
+		if(tvWin[i].used&&(tvWin[i].type==W_VIEW)&&EdModified(i))
+		{
+			asked=1;
+			if(!EdCanClose(i))return 0;
+		}
 	if(asked)return 1;
 	return 2;
 }
@@ -3133,14 +3108,13 @@ void DrawViewer(int win)
 		if(edCurN[win]>0)mk=EdCurMarks(win,k,vwLen[i]);
 		int blinkOn=1;
 		if(mk)blinkOn=TvBlinkOn();
-		if(e.sel&&!blk)
-			if((k>=edY1)&&(k<=edY2))
-			{
-				selA=0;
-				selB=vwLen[i]+1;
-				if(k==edY1)selA=edX1;
-				if(k==edY2)selB=edX2;
-			}
+		if(e.sel&&!blk&&(k>=edY1)&&(k<=edY2))
+		{
+			selA=0;
+			selB=vwLen[i]+1;
+			if(k==edY1)selA=edX1;
+			if(k==edY2)selB=edX2;
+		}
 		if(t.f)HlLine(t.f,start,vwState[i]);
 		EdWrapLine(i,cols);
 		if(k==e.cy)
@@ -3179,16 +3153,14 @@ void DrawViewer(int win)
 			if(r+1<edRowN)end=start+edRowAt[r+1];
 			int col=edRowCol[r];
 			int base=col+t.b;
-			if(g>0)
-				if(r>0)TvFill(t.x+1,t.y+1+j,g,1,' ',A_ED_LINENO);
+			if((g>0)&&(r>0))TvFill(t.x+1,t.y+1+j,g,1,' ',A_ED_LINENO);
 			while(p<end)
 			{
 				int off=p-start;
 				int at=HL_TEXT;
 				if(t.f)at=hlAt[off];
 				// the selected text where it occurs again
-				if(same&&(off<4096))
-					if(edSameAt[off]==1)at=A_ED_MATCH;
+				if(same&&(off<4096)&&(edSameAt[off]==1))at=A_ED_MATCH;
 				if((off>=selA)&&(off<selB))at=AT_SELECT;
 				int caret=0;
 				if(mk&&(off<4096))
@@ -3675,12 +3647,11 @@ int EdCurRank(int win)
 	int* c=edCur[win];
 	int ey=e.cy;
 	int ex=e.cx;
-	if(e.sel)
-		if(EdPosCmp(e.ay,e.ax,ey,ex)<0)
-		{
-			ey=e.ay;
-			ex=e.ax;
-		}
+	if(e.sel&&(EdPosCmp(e.ay,e.ax,ey,ex)<0))
+	{
+		ey=e.ay;
+		ex=e.ax;
+	}
 	int r=0;
 	while(r<n)
 	{
@@ -4098,12 +4069,11 @@ void EdCurIndent(int win, int dir)
 			int i=t.c+y;
 			if(dir>0)
 			{
-				if(vwLen[i]>0)
-					if(!EdInsert(win,y,0,&tab[0],1))
-					{
-						EdShowErr();
-						break;
-					}
+				if((vwLen[i]>0)&&!EdInsert(win,y,0,&tab[0],1))
+				{
+					EdShowErr();
+					break;
+				}
 			}
 			else
 			{
@@ -4268,16 +4238,14 @@ int ViewerKey(int win, int key)
 	if(e.sel&&e.block&&!e.ro)
 	{
 		int typing=(evUtfN>0)||((key>=32)&&(key<127));
-		if(typing||(key==K_BACKSPACE)||(key==K_DEL))
-			if(EdBlockToCursors(win,typing))return EdCurKey(win,key);
+		if((typing||(key==K_BACKSPACE)||(key==K_DEL))&&EdBlockToCursors(win,typing))return EdCurKey(win,key);
 	}
 	if(EdNavKey(win,key))return 1;
-	if(key==K_ESC)
-		if(e.mark)
-		{
-			e.mark=0;
-			return 1;
-		}
+	if((key==K_ESC)&&e.mark)
+	{
+		e.mark=0;
+		return 1;
+	}
 	e.mark=0;
 	if(e.ro)
 		return (key==K_ENTER)||(key==K_TAB)||(key==K_BTAB)||(key==K_BACKSPACE)||(key==K_DEL)||((key>=32)&&(key<127));
@@ -4514,8 +4482,7 @@ int EdCommand(int cmd)
 					EdAfterEdit(win);
 				}
 			}
-			else if(EdClipFetch())
-				if(edClipN>0)EdCurPaste(win,edClip,edClipN);
+			else if(EdClipFetch()&&(edClipN>0))EdCurPaste(win,edClip,edClipN);
 			return 1;
 		}
 		if((cmd!=CM_SAVE)&&(cmd!=CM_SAVEAS))EdCurClear(win);

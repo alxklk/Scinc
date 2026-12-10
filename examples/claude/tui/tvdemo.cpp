@@ -909,12 +909,11 @@ void ShowToggles()
 	else StrCpy(&tvItem[itemWrap].hint[0],off,12);
 	// the cursor stays in view in every editor window
 	for(int i=0;i<TV_MAXWIN;i++)
-		if(tvWin[i].used)
-			if(tvWin[i].type==W_VIEW)
-			{
-				tvWin[i].e=0;
-				EdReveal(i);
-			}
+		if(tvWin[i].used&&(tvWin[i].type==W_VIEW))
+		{
+			tvWin[i].e=0;
+			EdReveal(i);
+		}
 	tvDirty=1;
 }
 
@@ -1218,14 +1217,13 @@ void RunOpen(int hex)
 		{
 			char name[256];
 			fs_name(tvCtl[fdList].val,&name[0],256);
-			if(name[0]!=0)
-				if(!FdEnterSelected())
-				{
-					FdJoin(&path[0],&name[0]);
-					TvClose(win);
-					OpenPicked(&path[0],hex);
-					return;
-				}
+			if((name[0]!=0)&&!FdEnterSelected())
+			{
+				FdJoin(&path[0],&name[0]);
+				TvClose(win);
+				OpenPicked(&path[0],hex);
+				return;
+			}
 		}
 		else
 			break;
@@ -1296,8 +1294,7 @@ int RunSaveAs(int ew)
 					int where=-2;
 					if(StrLen(&path[0])<FD_PATH-1)where=EdAbsPath(&path[0],&full[0]);
 					int other=-1;
-					if(where>=0)
-						if(ew>=0)other=EdFindPath(&full[0]);
+					if((where>=0)&&(ew>=0))other=EdFindPath(&full[0]);
 					if(where==-2)
 						TvMessage("Save as","That path is too long.",0);
 					else if(where<0)
@@ -1529,8 +1526,7 @@ void OpenHelp()
 int FindWin(int type)
 {
 	for(int i=0;i<TV_MAXWIN;i++)
-		if(tvWin[i].used)
-			if(tvWin[i].type==type)return i;
+		if(tvWin[i].used&&(tvWin[i].type==type))return i;
 	return -1;
 }
 
@@ -1598,8 +1594,7 @@ int TvAppMouse(int win, int ev, int x, int y)
 	int type=t.type;
 	if(type==W_SONAR)return SnMouse(win,ev,x,y);
 	if((type==W_THEME)||(type==W_COLOUR))return TeMouse(win,ev,x,y);
-	if(type==W_SAVER)
-		if(ev!=EV_RDOWN)return SvWinMouse(win,ev,x,y);
+	if((type==W_SAVER)&&(ev!=EV_RDOWN))return SvWinMouse(win,ev,x,y);
 	if(ev==EV_RDOWN)
 	{
 		if(t.flags&WF_DIALOG)return 0;
@@ -1633,8 +1628,7 @@ int TvAppMouse(int win, int ev, int x, int y)
 	{
 		int cx=(x-2)/5;
 		int cy=(y-1)/2;
-		if((x>=2)&&(y>=1)&&(cx<4)&&(cy<4))
-			if(BoardMove(cy*4+cx))boardMoves++;
+		if((x>=2)&&(y>=1)&&(cx<4)&&(cy<4)&&BoardMove(cy*4+cx))boardMoves++;
 		return 1;
 	}
 	return 0;
@@ -1746,13 +1740,11 @@ void TvAppCommand(int cmd)
 	if(EdCommand(cmd))return;
 	if(cmd==CM_QUIT)
 	{
-		if(ptWin>=0)
-			if(!PtCanClose(ptWin))return;
+		if((ptWin>=0)&&!PtCanClose(ptWin))return;
 		int r=EdCanQuit();
 		if(r==1)tvRunning=0;
-		else if(r==2)
-			if(TvMessage("Quit","Leave the desktop?",1)==CM_YES)
-				tvRunning=0;
+		else if((r==2)&&(TvMessage("Quit","Leave the desktop?",1)==CM_YES))
+			tvRunning=0;
 	}
 	else if(cmd==CM_OPEN)RunOpen(0);
 	else if(cmd==CM_HEX)RunOpen(1);

@@ -685,8 +685,7 @@ void FcGoUp(int p)
 void FcChangeDir(int p, char* path)
 {
 	fcArcCancelled=0;
-	if(!FcLoad(p,path,""))
-		if(!fcArcCancelled)TvMessage("Error","Cannot read this directory.",0);
+	if(!FcLoad(p,path,"")&&!fcArcCancelled)TvMessage("Error","Cannot read this directory.",0);
 }
 
 // ---------------------------------------------------------------- drawing the panels
@@ -829,16 +828,14 @@ int FcBinKind(char* head, int n)
 	if((b0=='M')&&(b1=='Z')&&(n>=64))
 	{
 		int pe=FcByte(head,60)+FcByte(head,61)*256+FcByte(head,62)*65536;
-		if((FcByte(head,63)==0)&&(pe+4<=n))
-			if((head[pe]=='P')&&(head[pe+1]=='E')&&(head[pe+2]==0)&&(head[pe+3]==0))return 2;
+		if((FcByte(head,63)==0)&&(pe+4<=n)&&(head[pe]=='P')&&(head[pe+1]=='E')&&(head[pe+2]==0)&&(head[pe+3]==0))return 2;
 		return 0;
 	}
 	if((b0==254)&&(b1==237)&&(b2==250)&&((b3==206)||(b3==207)))return 3;
 	if(((b0==206)||(b0==207))&&(b1==250)&&(b2==237)&&(b3==254))return 3;
 	// a Java class file starts the same, with its version where the count of
 	// architectures would be
-	if((b0==202)&&(b1==254)&&(b2==186)&&(b3==190))
-		if((FcByte(head,4)==0)&&(FcByte(head,5)==0)&&(FcByte(head,6)==0)&&(FcByte(head,7)<40))return 4;
+	if((b0==202)&&(b1==254)&&(b2==186)&&(b3==190)&&(FcByte(head,4)==0)&&(FcByte(head,5)==0)&&(FcByte(head,6)==0)&&(FcByte(head,7)<40))return 4;
 	if((b0=='!')&&(b1=='<')&&(head[6]=='>')&&(head[7]==10))
 	{
 		// not a .deb, which is an ar archive too
@@ -1507,12 +1504,11 @@ void FcQUpdate(int p, char* path, int isDir)
 			if(fcQTextN<0)kind=5;
 			for(int i=0;i<fcQTextN;i++)
 				if(fcQText[i]==0)kind=3;
-			if(fcTypeView&&(fcQTextN>0))
-				if(FcBinKind(&fcQText[0],fcQTextN)!=0)
-				{
-					if(FcQLoadInfo(path,FcBinKind(&fcQText[0],fcQTextN)))kind=7;
-					else FcQLoad(path);
-				}
+			if(fcTypeView&&(fcQTextN>0)&&(FcBinKind(&fcQText[0],fcQTextN)!=0))
+			{
+				if(FcQLoadInfo(path,FcBinKind(&fcQText[0],fcQTextN)))kind=7;
+				else FcQLoad(path);
+			}
 		}
 	}
 	fcQKind[p]=kind;
@@ -2479,8 +2475,7 @@ void FcUnmark(int p)
 // name or rename it in the same directory.
 void FcCopyMove(int op, int inPlace)
 {
-	if(op==1)
-		if(FcReadOnly("Rename or move"))return;
+	if((op==1)&&FcReadOnly("Rename or move"))return;
 	char what[300];
 	int n=FcSources(&what[0]);
 	if(n==0)return;
@@ -2721,8 +2716,7 @@ int pbWs[16];
 int PicFind(char* path)
 {
 	for(int w=0;w<TV_MAXWIN;w++)
-		if(tvWin[w].used&&(tvWin[w].type==W_PIC))
-			if(StrCmp(PvPathOf(w),path)==0)return w;
+		if(tvWin[w].used&&(tvWin[w].type==W_PIC)&&(StrCmp(PvPathOf(w),path)==0))return w;
 	return -1;
 }
 
@@ -3629,11 +3623,9 @@ void FcViewAs(char* path, int raw)
 		ArcOpen(&local[0]);
 		return;
 	}
-	if(aware&&(FcBinKind(&head[0],n)!=0))
-		if(FcInfoOpen(&local[0],path,FcBinKind(&head[0],n)))return;
+	if(aware&&(FcBinKind(&head[0],n)!=0)&&(FcInfoOpen(&local[0],path,FcBinKind(&head[0],n))))return;
 	// JSON and XML: their tree, when python3 is here to read them
-	if(aware&&(FcDataKind(path,&head[0],n)!=0))
-		if(DtOpen(&local[0],path,FcDataKind(path,&head[0],n)))return;
+	if(aware&&(FcDataKind(path,&head[0],n)!=0)&&(DtOpen(&local[0],path,FcDataKind(path,&head[0],n))))return;
 	path=&local[0];
 	int binary=0;
 	for(int i=0;i<n;i++)
@@ -3765,8 +3757,7 @@ int arClickRow=-1;
 int ArcFind(char* path)
 {
 	for(int i=0;i<TV_MAXWIN;i++)
-		if(tvWin[i].used&&(tvWin[i].type==W_ARC))
-			if(StrCmp(&arPath[i*FC_PATH],path)==0)return i;
+		if(tvWin[i].used&&(tvWin[i].type==W_ARC)&&(StrCmp(&arPath[i*FC_PATH],path)==0))return i;
 	return -1;
 }
 
@@ -4341,8 +4332,7 @@ int TreeOpen(char* path)
 		part[n]=0;
 		if(full[k]=='/')k++;
 		if(n==0)continue;
-		if(trState[at]!=2)
-			if(!TrOpen(at))break;
+		if((trState[at]!=2)&&!TrOpen(at))break;
 		int found=-1;
 		int j=at+1;
 		while((j<trN)&&(trDepth[j]>trDepth[at]))
@@ -4663,8 +4653,7 @@ void DtFind()
 	fcPython[0]=0;
 	fcDataTool[0]=0;
 	if(run_which("python3"))StrCpy(&fcPython[0],"python3",16);
-	if(fs_size("datatree.py")>0)
-		if(!fs_abspath("datatree.py",&fcDataTool[0],FC_PATH))fcDataTool[0]=0;
+	if((fs_size("datatree.py")>0)&&!fs_abspath("datatree.py",&fcDataTool[0],FC_PATH))fcDataTool[0]=0;
 }
 
 int DtLower(int c)
@@ -4691,8 +4680,7 @@ int FcDataKind(char* path, char* head, int n)
 {
 	if(DtExt(path,"json")||DtExt(path,"jsonl")||DtExt(path,"ndjson")||DtExt(path,"geojson"))return 1;
 	if(DtExt(path,"xml")||DtExt(path,"xsd")||DtExt(path,"xsl")||DtExt(path,"xslt")||DtExt(path,"xhtml"))return 2;
-	if(DtExt(path,"rss")||DtExt(path,"atom")||DtExt(path,"gpx")||DtExt(path,"kml")||DtExt(path,"plist"))
-		if((n>0)&&(head[0]=='<'))return 2;
+	if((DtExt(path,"rss")||DtExt(path,"atom")||DtExt(path,"gpx")||DtExt(path,"kml")||DtExt(path,"plist"))&&(n>0)&&(head[0]=='<'))return 2;
 	int i=0;
 	if((n>=3)&&((head[0]&255)==239)&&((head[1]&255)==187)&&((head[2]&255)==191))i=3;
 	while((i<n)&&((head[i]==' ')||(head[i]==9)||(head[i]==10)||(head[i]==13)))i++;
@@ -5261,8 +5249,7 @@ int RunSaveAs(int ew)
 		TvMessage("Save as","That file is open in another window.",0);
 		return 0;
 	}
-	if((where==1)&&(other!=ew))
-		if(TvMessage("Save as","This file already exists.\nReplace it?",1)!=CM_YES)return 0;
+	if((where==1)&&(other!=ew)&&(TvMessage("Save as","This file already exists.\nReplace it?",1)!=CM_YES))return 0;
 	int saved=EdSaveAs(ew,&full[0]);
 	if(saved)FcReloadAll();
 	return saved;
@@ -5992,8 +5979,7 @@ int FcHit(int x, int y, int& p, int& part)
 	int rows=ph-4;
 	if((row<0)||(row>=rows))return -1;
 	int k=fcTop[p]+row;
-	if(fcBrief[p])
-		if(ax>px+(pw-1)/2)k=k+rows;
+	if(fcBrief[p]&&(ax>px+(pw-1)/2))k=k+rows;
 	if(k>=fcCount[p])return -1;
 	return k;
 }
@@ -6096,8 +6082,7 @@ int FcMouse(int win, int ev, int x, int y)
 	if(k<0)return 1;
 	int now=term_ms();
 	int twice=0;
-	if((fcLastP==p)&&(fcLastI==k))
-		if(now-fcLastClick<400)twice=1;
+	if((fcLastP==p)&&(fcLastI==k)&&(now-fcLastClick<400))twice=1;
 	fcLastClick=now;
 	fcLastP=p;
 	fcLastI=k;
@@ -7626,8 +7611,7 @@ int FcOpen(char* left, char* right, int from)
 		fcStkN[p]=0;
 		char* dir=left;
 		if(p==fcBase+1)dir=right;
-		if(!FcLoad(p,dir,""))
-			if(!FcLoad(p,".",""))FcLoad(p,"/","");
+		if(!FcLoad(p,dir,"")&&!FcLoad(p,".",""))FcLoad(p,"/","");
 		// a listing slot used before may still hold marks
 		FcUse(p);
 		LsMarkMatch(0,"",1);

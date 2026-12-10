@@ -162,8 +162,7 @@ void SnPlace(int sx, int sy)
 				{
 					int ax=x+i;
 					int ay=y+j;
-					if((ax>=0)&&(ax<snW)&&(ay>=0)&&(ay<snH))
-						if(snMine[ay*snW+ax])n++;
+					if((ax>=0)&&(ax<snW)&&(ay>=0)&&(ay<snH)&&snMine[ay*snW+ax])n++;
 				}
 			snNum[y*snW+x]=n;
 		}
@@ -292,8 +291,7 @@ void SnAct(int x, int y, int how)
 			{
 				int ax=x+k;
 				int ay=y+j;
-				if((ax>=0)&&(ax<snW)&&(ay>=0)&&(ay<snH))
-					if(snOpen[ay*snW+ax]==2)buoys++;
+				if((ax>=0)&&(ax<snW)&&(ay>=0)&&(ay<snH)&&(snOpen[ay*snW+ax]==2))buoys++;
 			}
 		if(buoys!=snNum[i])return;
 		for(int j=-1;j<=1;j++)
@@ -301,8 +299,7 @@ void SnAct(int x, int y, int how)
 			{
 				int ax=x+k;
 				int ay=y+j;
-				if((ax>=0)&&(ax<snW)&&(ay>=0)&&(ay<snH))
-					if(snState==1)SnOpenCell(ax,ay);
+				if((ax>=0)&&(ax<snW)&&(ay>=0)&&(ay<snH)&&(snState==1))SnOpenCell(ax,ay);
 			}
 		return;
 	}
@@ -2082,10 +2079,8 @@ void TeBuild(int win, int focusOn)
 	int listTop=0;
 	if(teList>=0)listTop=tvCtl[teList].top;
 	for(int i=0;i<TV_MAXCTL;i++)
-		if(tvCtl[i].used)
-			if(tvCtl[i].win==win)tvCtl[i].used=0;
-	if(comboCtl>=0)
-		if(!tvCtl[comboCtl].used)comboCtl=-1;
+		if(tvCtl[i].used&&(tvCtl[i].win==win))tvCtl[i].used=0;
+	if((comboCtl>=0)&&!tvCtl[comboCtl].used)comboCtl=-1;
 	tvWin[win].focus=-1;
 	teHex=-1;
 	teClear=-1;

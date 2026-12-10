@@ -645,12 +645,11 @@ void LfSet(int px, int py)
 	for(int k=0;k<2;k++)
 	{
 		int y=py+k;
-		if((k==0)||(evHalf<0))
-			if((px>=0)&&(px<lfW)&&(y>=0)&&(y<lfH))
-			{
-				if(!lfPaint)lfAge[y*PIX_W+px]=0;
-				else if(lfAge[y*PIX_W+px]==0)lfAge[y*PIX_W+px]=1;
-			}
+		if(((k==0)||(evHalf<0))&&(px>=0)&&(px<lfW)&&(y>=0)&&(y<lfH))
+		{
+			if(!lfPaint)lfAge[y*PIX_W+px]=0;
+			else if(lfAge[y*PIX_W+px]==0)lfAge[y*PIX_W+px]=1;
+		}
 	}
 }
 
@@ -1930,17 +1929,16 @@ void DgStep()
 						float dx=dgX[i]-dgX[j];
 						float dy=dgY[i]-dgY[j];
 						float d2=dx*dx+dy*dy;
-						if(d2<DG_ROOM*DG_ROOM)
-							if((j!=i)&&(j!=a)&&(j!=b)&&(j!=a2)&&(j!=b2))
-							{
-								float d=sqrt(d2)+0.0001;
-								float f=0.35*(DG_ROOM-d)/(DG_ROOM*d);
-								dgEX[i]=dgEX[i]+dx*f;
-								dgEY[i]=dgEY[i]+dy*f;
-								dgEX[j]=dgEX[j]-dx*f;
-								dgEY[j]=dgEY[j]-dy*f;
-								dgCrowd[i]++;
-							}
+						if((d2<DG_ROOM*DG_ROOM)&&(j!=i)&&(j!=a)&&(j!=b)&&(j!=a2)&&(j!=b2))
+						{
+							float d=sqrt(d2)+0.0001;
+							float f=0.35*(DG_ROOM-d)/(DG_ROOM*d);
+							dgEX[i]=dgEX[i]+dx*f;
+							dgEY[i]=dgEY[i]+dy*f;
+							dgEX[j]=dgEX[j]-dx*f;
+							dgEY[j]=dgEY[j]-dy*f;
+							dgCrowd[i]++;
+						}
 						j=dgLink[j];
 					}
 				}
@@ -1996,15 +1994,14 @@ void DgStep()
 					float dx=x-dgX[j];
 					float dy=y-dgY[j];
 					float d2=dx*dx+dy*dy;
-					if(d2<1.)
-						if((j!=i)&&(j!=a)&&(j!=b)&&(j!=a2)&&(j!=b2))
-						{
-							float d=sqrt(d2)+0.0001;
-							float s=(1.-d)/d;
-							rx=rx+dx*s;
-							ry=ry+dy*s;
-							cnt++;
-						}
+					if((d2<1.)&&(j!=i)&&(j!=a)&&(j!=b)&&(j!=a2)&&(j!=b2))
+					{
+						float d=sqrt(d2)+0.0001;
+						float s=(1.-d)/d;
+						rx=rx+dx*s;
+						ry=ry+dy*s;
+						cnt++;
+					}
 					j=dgLink[j];
 				}
 			}
@@ -2048,8 +2045,7 @@ void DgStep()
 		if(dx*dx+dy*dy>0.5625)split=1;
 		else if(dgCurly)
 		{
-			if(dgCrowd[i]+dgCrowd[j]<3)
-				if(DgRand(1.)<0.0012)split=1;
+			if((dgCrowd[i]+dgCrowd[j]<3)&&(DgRand(1.)<0.0012))split=1;
 		}
 		else if(DgRand(1.)*(1+dgCrowd[i]+dgCrowd[j])<0.004)split=1;
 		if(split)
@@ -2072,12 +2068,11 @@ void DgStep()
 		}
 	}
 	// now and then a curl where the cord has room
-	if(dgCurly)
-		if(DgRand(1.)<0.012*dgN/400.)
-		{
-			int i=ToyRandom()%dgN;
-			if(dgCrowd[i]<=1)DgSeedCurl(i);
-		}
+	if(dgCurly&&(DgRand(1.)<0.012*dgN/400.))
+	{
+		int i=ToyRandom()%dgN;
+		if(dgCrowd[i]<=1)DgSeedCurl(i);
+	}
 	dgStep++;
 }
 
@@ -2808,18 +2803,16 @@ void TpMarkEdges()
 		for(int x=0;x<tpW;x++)
 		{
 			int i=y*PIX_W+x;
-			if(x+1<tpW)
-				if(TpDiff(tpNew[i],tpNew[i+1])>60)
-				{
-					tpEdge[i]=1;
-					tpEdge[i+1]=1;
-				}
-			if(y+1<tpH)
-				if(TpDiff(tpNew[i],tpNew[i+PIX_W])>60)
-				{
-					tpEdge[i]=1;
-					tpEdge[i+PIX_W]=1;
-				}
+			if((x+1<tpW)&&(TpDiff(tpNew[i],tpNew[i+1])>60))
+			{
+				tpEdge[i]=1;
+				tpEdge[i+1]=1;
+			}
+			if((y+1<tpH)&&(TpDiff(tpNew[i],tpNew[i+PIX_W])>60))
+			{
+				tpEdge[i]=1;
+				tpEdge[i+PIX_W]=1;
+			}
 		}
 }
 
@@ -2904,13 +2897,12 @@ void TpFrame()
 		if(tpPhase==0)
 		{
 			for(int n=0;n<16;n++)
-				if(tpPhase==0)
-					if(!TpNextPixel())
-					{
-						tpK++;
-						tpB=0;
-						if(tpK>=64)tpPhase=1;
-					}
+				if((tpPhase==0)&&!TpNextPixel())
+				{
+					tpK++;
+					tpB=0;
+					if(tpK>=64)tpPhase=1;
+				}
 		}
 		else if(tpPhase==1)
 		{
@@ -5340,8 +5332,7 @@ int NyInHead(float u, float v, float g)
 		float yi=nyHeadY[i];
 		float xj=nyHeadX[j];
 		float yj=nyHeadY[j];
-		if((yi>v)!=(yj>v))
-			if(u<(xj-xi)*(v-yi)/(yj-yi)+xi)in=!in;
+		if(((yi>v)!=(yj>v))&&(u<(xj-xi)*(v-yi)/(yj-yi)+xi))in=!in;
 		if(g>0.)
 		{
 			float dx=xj-xi;
@@ -5800,12 +5791,11 @@ void MsBuildStep()
 	for(int d=0;d<4;d++)
 	{
 		int b=MsNext(c,d);
-		if(b>=0)
-			if(msState[b]==0)
-			{
-				cand[n]=b;
-				n++;
-			}
+		if((b>=0)&&(msState[b]==0))
+		{
+			cand[n]=b;
+			n++;
+		}
 	}
 	if(n==0)
 	{
@@ -5847,14 +5837,13 @@ void MsSolveStep()
 		int d=msTried[c];
 		msTried[c]++;
 		int b=MsNext(c,d);
-		if(b>=0)
-			if((msState[b]==1)&&MsOpenTo(c,b))
-			{
-				msState[b]=4;
-				msStack[msSp]=b;
-				msSp++;
-				return;
-			}
+		if((b>=0)&&(msState[b]==1)&&MsOpenTo(c,b))
+		{
+			msState[b]=4;
+			msStack[msSp]=b;
+			msSp++;
+			return;
+		}
 	}
 	msState[c]=3;
 	msSp--;
@@ -5954,8 +5943,7 @@ int SvShown(int kind)
 {
 	if(svActive&&(svCur==kind))return 1;
 	for(int i=0;i<TV_MAXWIN;i++)
-		if(tvWin[i].used)
-			if((tvWin[i].type==W_SAVER)&&(tvWin[i].a==kind))return 1;
+		if(tvWin[i].used&&(tvWin[i].type==W_SAVER)&&(tvWin[i].a==kind))return 1;
 	return 0;
 }
 
@@ -6114,8 +6102,7 @@ void SvDraw(int kind, int x0, int y0, int wc, int hc)
 				if(b>255)b=255;
 				svPix[sy*PIX_W+sx]=b;
 				// near stars are two pixels across
-				if(svZ[i]<0.3)
-					if(sx+1<w)svPix[sy*PIX_W+sx+1]=b;
+				if((svZ[i]<0.3)&&(sx+1<w))svPix[sy*PIX_W+sx+1]=b;
 			}
 		}
 	}
@@ -6142,8 +6129,7 @@ int SvWindows()
 {
 	int n=0;
 	for(int i=0;i<TV_MAXWIN;i++)
-		if(tvWin[i].used)
-			if(tvWin[i].type==W_SAVER)n++;
+		if(tvWin[i].used&&(tvWin[i].type==W_SAVER))n++;
 	return n;
 }
 
@@ -6355,8 +6341,7 @@ void SvTick()
 	if(!tvScreenTaken)
 	{
 		svActive=0;
-		if(svOn)
-			if(now-tvLastInput>svMinutes*60000)SvStart();
+		if(svOn&&(now-tvLastInput>svMinutes*60000))SvStart();
 	}
 	int windows=SvWindows();
 	if((!svActive)&&(windows==0))return;

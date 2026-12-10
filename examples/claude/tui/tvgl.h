@@ -860,12 +860,11 @@ void GlEvent()
 		int osx=evSubX;
 		int osy=evSubY;
 		GlMouseAt(glEv[1],glEv[2]);
-		if(glBtn>=0)
-			if((evX!=ox)||(evY!=oy)||(tvPixDrag&&((evSubX!=osx)||(evSubY!=osy))))
-			{
-				evBtn=glBtn;
-				evType=EV_MDRAG;
-			}
+		if((glBtn>=0)&&((evX!=ox)||(evY!=oy)||(tvPixDrag&&((evSubX!=osx)||(evSubY!=osy)))))
+		{
+			evBtn=glBtn;
+			evType=EV_MDRAG;
+		}
 		if((glBtn<0)&&((evX!=ox)||(evY!=oy)))evType=EV_MMOVE;
 		return;
 	}
