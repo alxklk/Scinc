@@ -1503,7 +1503,8 @@ int TvText(int x, int y, char* s, int at)
 	return TvTextN(x,y,s,at,1000000);
 }
 
-// "~F~ile": text between tildes is drawn in the hot colour; "~~" is a tilde.
+// "~F~ile": text between tildes is drawn in the hot colour; "~~" is a tilde. The
+// rest is UTF-8, a character a cell as in TvText.
 int TvHotText(int x, int y, char* s, int at, int hot)
 {
 	int i=0;
@@ -1514,23 +1515,23 @@ int TvHotText(int x, int y, char* s, int at, int hot)
 		{
 			TvPut(x,y,'~',cur);
 			x++;
-			i++;
+			i=i+2;
 		}
 		else if(s[i]=='~')
 		{
-			if(cur==at)cur=hot;
-			else cur=at;
+			cur=(cur==at)?hot:at;
+			i++;
 		}
 		else
 		{
-			TvPut(x,y,s[i],cur);
+			TvPut(x,y,TvUtf8(s,i),cur);
 			x++;
 		}
-		i++;
 	}
 	return x;
 }
 
+// The cells TvHotText takes.
 int HotLen(char* s)
 {
 	int n=0;
@@ -1540,10 +1541,14 @@ int HotLen(char* s)
 		if((s[i]=='~')&&(s[i+1]=='~'))
 		{
 			n++;
-			i++;
+			i=i+2;
 		}
-		else if(s[i]!='~')n++;
-		i++;
+		else if(s[i]=='~')i++;
+		else
+		{
+			TvUtf8(s,i);
+			n++;
+		}
 	}
 	return n;
 }
@@ -1564,8 +1569,8 @@ int HotChar(char* s)
 		if((s[i]=='~')&&(s[i+1]=='~'))i++;
 		else if(s[i]=='~')
 		{
-			if(s[i+1]==0)return 0;
-			return LowerKey(s[i+1]);
+			int j=i+1;
+			return LowerKey(TvUtf8(s,j));
 		}
 		i++;
 	}
@@ -6389,16 +6394,22 @@ int TvChooseAt(char* title, char* text, char* labels, int y)
 		if((c==0)||(c==10))
 		{
 			buf[o]=0;
-			int l=TvCols(&buf[0]);
+			int l=HotLen(&buf[0]);
 			TvAdd(win,C_LABEL,(w-l)/2,2+line,l,1,&buf[0],0);
 			line++;
 			o=0;
 			if(c==0)break;
 		}
-		else if(o<198)
+		else if(o<197)
 		{
+			// a label takes ~ for the hot colour: a tilde of the text is doubled
 			buf[o]=c;
 			o++;
+			if(c=='~')
+			{
+				buf[o]=c;
+				o++;
+			}
 		}
 		i++;
 	}

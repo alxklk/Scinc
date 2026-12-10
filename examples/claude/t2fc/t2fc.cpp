@@ -2688,29 +2688,34 @@ void FcEditorTitle(int win)
 
 #define W_PIC 64
 #define ST_VIEWER 900  // the status line and keyboard context of view windows
-// picture window commands, CM_PIC0 to CM_PIC1
-#define CM_PIC0 660
-#define CM_PICIN 660
-#define CM_PICOUT 661
-#define CM_PICFIT 662
-#define CM_PIC1X 663
-#define CM_PIC2X 664
-#define CM_PICNEXT 665
-#define CM_PICPREV 666
-#define CM_PICTURN 667
-#define CM_PICPLAY 668        // videos: pause or play
-#define CM_PICFWD 669         // 10 s on
-#define CM_PIC1 669
-#define CM_PICBACK 673        // 10 s back
-#define CM_PEEK 674           // the terminal's own screen until a key (Ctrl+O)
-#define CM_PICSTART 675       // videos: to the start
-#define CM_PICEND 676         // to the end
-#define CM_PICFRAMEB 677      // a frame back (and paused)
-#define CM_PICFRAMEF 678      // a frame on
-#define CM_PICFIRST 679       // the panel's first picture
-#define CM_PICLAST 680        // and its last
-#define CM_PICWIDTH 681       // fit the width of the window
-#define CM_VIEWEDIT 670
+// picture window commands, all of CM_PIC0 to CM_PIC1 (the key map keeps commands
+// by name, so these numbers are free to change)
+enum
+{
+	CM_PIC0=660,
+	CM_PICIN=CM_PIC0,
+	CM_PICOUT,
+	CM_PICFIT,
+	CM_PIC1X,
+	CM_PIC2X,
+	CM_PICNEXT,
+	CM_PICPREV,
+	CM_PICTURN,
+	CM_PICPLAY,          // videos: pause or play
+	CM_PICFWD,           // 10 s on
+	CM_PICBACK,          // 10 s back
+	CM_PICSTART,         // videos: to the start
+	CM_PICEND,           // to the end
+	CM_PICFRAMEB,        // a frame back (and paused)
+	CM_PICFRAMEF,        // a frame on
+	CM_PICFIRST,         // the panel's first picture
+	CM_PICLAST,          // and its last
+	CM_PICWIDTH,         // fit the width of the window
+	CM_PIC1=CM_PICWIDTH
+};
+// other windows' commands, after the panels' FC_CMD0..FC_CMD1 and the pictures'
+#define CM_VIEWEDIT 690
+#define CM_PEEK 691           // the terminal's own screen until a key (Ctrl+O)
 
 int pvPanel[TV_MAXWIN];      // the panel a picture window came from
 int pvIdx[TV_MAXWIN];        // which of the panel's pictures it shows, from 1 (0 not known)
@@ -3793,8 +3798,8 @@ void FcHex()
 // file or shows a directory in the panel, F5 copies the entry out to the panel's
 // directory. arc_dl keeps the trees, six for windows (0-5) and one for quick view (7).
 #define W_ARC 65
-#define CM_ARCOPEN 671
-#define CM_ARCCOPY 672
+#define CM_ARCOPEN 692
+#define CM_ARCCOPY 693
 #define ARC_WINS 6
 
 int arTree[TV_MAXWIN];
@@ -4106,7 +4111,7 @@ void TsTake(int s, int win)
 // keep their names in slots of a fixed table, so that opening a branch moves only
 // row numbers.
 #define W_TREE 68
-#define CM_TREEGO 652
+#define CM_TREEGO 694
 #define TR_MAX 8000
 
 int* trDepth;
@@ -4622,9 +4627,9 @@ int TrMouse(int win, int ev, int x, int y)
 // occur, a parse error with the source lines around it. Without python3 the file is
 // text, as before. The rows stay in dtBuf, where the tool's output was read.
 #define W_DATA 69
-#define CM_DATAALL 653
-#define CM_DATANEXT 654
-#define CM_DATAPREV 655
+#define CM_DATAALL 695
+#define CM_DATANEXT 696
+#define CM_DATAPREV 697
 #define DT_ROWS 200000
 #define DT_BUF 8388608
 #define DT_ERR 0x1C
@@ -7552,6 +7557,10 @@ void TvAppClosed(int win)
 	if(tvWin[win].type==W_FC)
 	{
 		int c=tvWin[win].a;
+		// its quick views stop (a video would go on decoding), and the next
+		// window in this slot starts without them
+		for(int p=c*2;p<c*2+2;p++)
+			if(fcQuick[p])FcSetQuick(p,0);
 		fcWinOf[c]=-1;
 		if(fcC==c)fcWin=-1;
 	}
@@ -7845,41 +7854,36 @@ void TvAppCommand(int cmd)
 	// a command ends a quick search
 	if(fcQS>=0)FcQSEnd();
 	int top=TvTop();
-	if(((cmd>=CM_PIC0)&&(cmd<=CM_PIC1))||(cmd==CM_PICBACK)||(cmd==CM_PICSTART)||(cmd==CM_PICEND)||(cmd==CM_PICFRAMEB)||(cmd==CM_PICFRAMEF)||(cmd==CM_PICFIRST)||(cmd==CM_PICLAST)||(cmd==CM_PICWIDTH))
+	if((cmd>=CM_PIC0)&&(cmd<=CM_PIC1))
 	{
-		if(top>=0)
-			if(tvWin[top].type==W_PIC)PicCommand(top,cmd);
+		if((top>=0)&&(tvWin[top].type==W_PIC))PicCommand(top,cmd);
 		return;
 	}
 	if(cmd==CM_TREEGO)
 	{
-		if(top>=0)
-			if(tvWin[top].type==W_TREE)TrGo(top);
+		if((top>=0)&&(tvWin[top].type==W_TREE))TrGo(top);
 		return;
 	}
 	if((cmd==CM_DATAALL)||(cmd==CM_DATANEXT)||(cmd==CM_DATAPREV))
 	{
-		if(top>=0)
-			if((tvWin[top].type==W_DATA)&&DtFor(top))
-			{
-				if(cmd==CM_DATAALL)DtOpenAll();
-				if(cmd==CM_DATANEXT)DtNextProblem(1);
-				if(cmd==CM_DATAPREV)DtNextProblem(-1);
-			}
+		if((top>=0)&&(tvWin[top].type==W_DATA)&&DtFor(top))
+		{
+			if(cmd==CM_DATAALL)DtOpenAll();
+			if(cmd==CM_DATANEXT)DtNextProblem(1);
+			if(cmd==CM_DATAPREV)DtNextProblem(-1);
+		}
 		return;
 	}
 	if((cmd==CM_ARCOPEN)||(cmd==CM_ARCCOPY))
 	{
-		if(top>=0)
-			if(tvWin[top].type==W_ARC)ArcCommand(top,cmd);
+		if((top>=0)&&(tvWin[top].type==W_ARC))ArcCommand(top,cmd);
 		return;
 	}
 	if(cmd==CM_VIEWEDIT)
 	{
 		// F4 makes a view window editable
-		if(top>=0)
-			if((tvWin[top].type==W_VIEW)&&fcView[top]&&(ed[top].path[0]!=0))
-				FcEditPath(&ed[top].path[0]);
+		if((top>=0)&&(tvWin[top].type==W_VIEW)&&fcView[top]&&(ed[top].path[0]!=0))
+			FcEditPath(&ed[top].path[0]);
 		return;
 	}
 	if((top>=0)&&(top==hxWin)&&(cmd==CM_GOTO))
