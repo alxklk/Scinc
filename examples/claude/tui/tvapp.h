@@ -12,7 +12,6 @@
 //   int TvAppKey(int win, int key) { ... }
 //
 // and then in main: if(!TvStart())return 1; ...menus, windows...; TvRun(-1); TvStop();
-// A program in another folder defines TERM_DL first (see term.h).
 // tv.h is not included from here: the program includes it itself, because one more
 // level of #include makes the stroke font's headers (tv.h -> tvgfx.h -> font.h)
 // nest too deep for Scinc.

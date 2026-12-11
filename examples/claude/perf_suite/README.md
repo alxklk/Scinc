@@ -10,8 +10,7 @@ with one or more builds of Scinc, to compare the builds:
 a markdown table with the best and median wall time of each build, the
 speedup of each against the first one, and whether all builds printed the
 same thing. `-p NAME` runs only some programs, `--json FILE` keeps the raw
-times. The programs run from this folder, since Scinc looks for `"..."`
-includes in the current folder.
+times. The programs run from this folder.
 
 With `--js`, each build writes the JS of each program once (into `--jsdir`,
 `js_out` by default) and `run.py` times `node prog.js` instead of the VM:

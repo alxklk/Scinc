@@ -33,9 +33,11 @@ program runs.
 
 `Scinc -js` looks for `lib.js` in these places, in order:
 
-1. where the VM looks for `lib.so`, the current folder;
-2. next to the file that holds the declaration;
-3. next to the main source file.
+1. next to the file that holds the declaration;
+2. next to the main source file;
+3. in the current folder.
+
+The VM looks for `lib.so` in the same places (TODOFIX #79, `dynlib_path.cpp`).
 
 The whole file goes into a closure, followed by a `return` of the declared
 functions and `init`:

@@ -78,7 +78,7 @@ Preprocessor supports object-style and function-style (with ...) macros, `__SCIN
 
 Conditional compilation works as in C: `#ifdef`, `#ifndef`, `#if` and `#elif` with an integer expression (`defined X`, macros, C operators; a name that isn't a macro is 0), `#else`, `#endif`. `#error text` stops the compilation, `#warning text` prints a warning. `-Dname=value` on the command line defines a macro, so `Scinc -DLEVEL=3 prog.cpp` can choose an `#if` branch.
 
-`#include <...>` is ignored, `#include "..."` works, but only in current folder. Some include directives can be handled separatedly, for example, `#include "graphics.h"` will not cause compiler to for this file in current folder, instead graphic window will be created and some bindings to native functions will be made.
+`#include "name"` is looked for as in C: in the folder of the file holding the `#include`, then in the folder of the main program, then in the folders given with `-I dir` on the command line, then in the current folder; a file not found is an error. `#include <name>` is looked for only in the `-I` folders and is ignored if it isn't there (standard headers such as `<stdio.h>` are built in; `"stdio.h"` in quotes is the same). Some include directives are handled separately, for example, `#include "graphics.h"` does not read a file: a graphic window will be created and some bindings to native functions will be made.
 
 ## Error messages
 
