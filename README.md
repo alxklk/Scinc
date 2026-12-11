@@ -58,6 +58,8 @@ Functions and member functions can be overloaded, by the number of parameters an
 
 Parameters can have default values, as in C++: `int F(int a, int b=2, const char* s="x")`. A default must be a constant: a number, a character, a string, `0` for a pointer, a named constant or enumerator, or an expression of these. A global variable as a default, valid in C++, is not supported.
 
+An array's first size can come from its initializer, as in C: `int a[]={1,2,3};` has 3 elements, `char t[]="ab";` has 3 (with the string's 0), `int m[][2]={{1,2},{3,4}};` is a 2×2 array. A string longer than its `char` array, counting its 0, is an error, as in C++.
+
 A declaration can name several variables or fields: `int a=1, b, *p=&a, m[3];`. As in C, `*`, `&` and array sizes belong to each name, so in `int* p, n;` only `p` is a pointer. Initializers run left to right and can use the names before them: `int u=10, v=u*2;`.
 
 Local variable declarations support initialization, arrays can be initialized with initialization lists: `int x[3]={1,2,3};`, missing items are implicitly 0. Be aware of the fact, that list is stored in constant segment and event empty list will occupy space, for example, `int x[4]={};` will be compiled into 4*sizeof(int) zero bytes.
@@ -73,6 +75,8 @@ Pointer and references are supported, with some (reasonable, from author's sight
 ## Preprocessor
 
 Preprocessor supports object-style and function-style (with ...) macros, `__SCINC__` macro is defined, can be useful if someone needs conditional compilation. Stringification and token glueing works sometimes slightly differently comparing to c++.
+
+Conditional compilation works as in C: `#ifdef`, `#ifndef`, `#if` and `#elif` with an integer expression (`defined X`, macros, C operators; a name that isn't a macro is 0), `#else`, `#endif`. `#error text` stops the compilation, `#warning text` prints a warning. `-Dname=value` on the command line defines a macro, so `Scinc -DLEVEL=3 prog.cpp` can choose an `#if` branch.
 
 `#include <...>` is ignored, `#include "..."` works, but only in current folder. Some include directives can be handled separatedly, for example, `#include "graphics.h"` will not cause compiler to for this file in current folder, instead graphic window will be created and some bindings to native functions will be made.
 
