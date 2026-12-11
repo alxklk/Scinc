@@ -36,20 +36,27 @@ Name|example|meaning
 
 `double` is accepted and is the same as `float`. There are no `long`, `short` or `unsigned` types.
 
-Arrays with compile time known sizes (a literal or a macro; `const int` cannot be used as a size), also multidimensional (`int m[2][3]`), structs, classes, pointers and references can be used to extend types. Struct can contain arrays or other structs, array can contain structs.
+Arrays with compile time known sizes (a literal, a macro, or a `const int` set from a constant expression, `const int N=4; int a[N];`), also multidimensional (`int m[2][3]`), structs, classes, pointers and references can be used to extend types. Struct can contain arrays or other structs, array can contain structs.
+
+`enum` works as in C: the enumerators are `int` constants (usable as array sizes and `case` labels) and the enum's name is another name for `int`, so it isn't a type of its own for overloading. Scoped enums (`enum class`) and enums declared inside a struct or class are not supported.
 
 Non capturing lambdas are supported, however not in all contexts: it is possible to init or assign variable or class member with compatible pointer to function type, passing lambda as an argument to a function also possible.
 
-Conversions between `int`, `char` and `float` are implicit, as in C: in assignments and compound assignments (`f += i`, `i += f`, `c += 1`), arguments (`F('d')` for a `char` parameter), return values (`return s[i];` from an `int` function) and conditions (`if (s[i])`, `!c`). A literal `0` can be passed for a pointer parameter, and a function name stands for its address (`Fn f = Sq;`). A `char` is signed, as in g++ on x86: `char c = 200;` reads as -56. Use `char` for text and `unsigned char` for bytes (0..255); `signed char` is the same as `char`. Other `unsigned` types are not supported yet. `++` and `--` work on a `char` too.
+Conversions between `int`, `char` and `float` are implicit, as in C: in assignments and compound assignments (`f += i`, `i += f`, `c += 1`), arguments (`F('d')` for a `char` parameter), return values (`return s[i];` from an `int` function) and conditions (`if (s[i])`, `!c`). A literal `0` can be passed for a pointer parameter, and a function name stands for its address (`Fn f = Sq;`). A `char` is signed, as in g++ on x86: `char c = 200;` reads as -56. Use `char` for text and `unsigned char` for bytes (0..255); `signed char` is the same as `char`. Other `unsigned` types are not supported yet. `++`, `--`, unary `-` and `~` work on a `char` too (the result of `-c` and `~c` is an `int`), and a `char` can be a `switch` key.
 
 `struct`, `class` correspond to their C++ analogs. For now, there are some limitations:
 * no bit fields
-* no constructors and destructors
-* members access (`public:`, `private:`, `protected:`) ignored, `const` is ignored too
+* members access (`public:`, `private:`, `protected:`) ignored, `const` is ignored too, except `const int N=...;` (also `const float`, `const double`) with a constant initializer: `N` is then a named constant, folded into expressions, usable (an int one) as an array size or a `case` label, and can't be assigned or have its address taken
 * user defined overloaded operators don't support freestanding implementation yet
 * `operator[]` and `operator->` cannot be overloaded for now
 
 Function member can be declared as `static` and then called with namespace resolution operator `::`.
+
+Constructors and destructors work as in C++, in the class or defined outside it (`P::P(int a) {...}`, `P::~P() {...}`). A constructor runs where an object is declared (`P p;`, `P p(1,2);`, `P p={1,2};`) and is chosen like an overloaded function; it can have a member initializer list (`P(int a): x(a), m(1,2) {...}`), applied in declaration order. A destructor runs at the end of the object's block and on `return`, `break` and `continue` that leave it, the last declared first. Globals are constructed before `main` and destroyed after it returns, and a parameter passed by value is destroyed when its function returns. Fields and array elements are constructed and destroyed too. `P(1,2)` in an expression is a temporary built by the constructor (`v = Vec(1,2);`, `return Vec(x,y);`). Differences from C++: a temporary is never destroyed, a local object returned by value is destroyed at `return` (no copy elision), a copy constructor runs only for `P b(a);`, not for `P c=a;` or a by-value argument, and `P p{1,2};` is not supported.
+
+Functions and member functions can be overloaded, by the number of parameters and by their types (`F(int)`, `F(double)`, `F(char)`, `F(int*)`). A call goes to the overload its arguments fit with the least conversion: the same type before `char` to `int`, and that before any other conversion; on a tie the one declared first wins, where g++ reports an ambiguous call. A character literal `'a'` counts as a `char` here. `float` and `double` are one type, so they can't tell overloads apart.
+
+Parameters can have default values, as in C++: `int F(int a, int b=2, const char* s="x")`. A default must be a constant: a number, a character, a string, `0` for a pointer, a named constant or enumerator, or an expression of these. A global variable as a default, valid in C++, is not supported.
 
 A declaration can name several variables or fields: `int a=1, b, *p=&a, m[3];`. As in C, `*`, `&` and array sizes belong to each name, so in `int* p, n;` only `p` is a pointer. Initializers run left to right and can use the names before them: `int u=10, v=u*2;`.
 
@@ -59,7 +66,7 @@ Global variables without initializer are zeroed, as in C++. Local variables are 
 
 Pointer and references are supported, with some (reasonable, from author's sight) limitations:
  * any number of `*` and one `&` can be used in declarations, parameters, `typedef` and `sizeof`: `int** pp;`, `int main(int argc, char** argv)`, `void Set(int*& r)`, `typedef int Row[3];`. Declarators in parentheses are not supported: for a pointer to an array use a typedef (`Row* p;`); function pointers have their own syntax (see lambdas).
- * no pointer arithmetic (`p + 1`), index a pointer instead (`p[1]`).
+ * pointer arithmetic as in C: `p + n`, `n + p`, `p - n`, `p += n`, `p -= n` move by `n` elements, `p - q` counts the elements between two pointers to the same type, and pointers compare with `==`, `!=`, `<`, `>`, `<=`, `>=`. An array stands for the address of its first element (`int* e = arr + 10;`).
  * a cast `malloc` result cannot be assigned directly to an array element indexed by a variable (`a[i]=(int*)malloc(n);` fails), assign it to a local pointer first.
 
 
