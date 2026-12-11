@@ -2692,6 +2692,9 @@ int EdSearch(TWin& t, int y, int x)
 {
 	int n=StrLen(&edFind[0]);
 	if(n==0)return 0;
+	// the first byte is tested here, the rest only where it fits
+	int f=edFind[0];
+	if(!edCase)f=LowerKey(f);
 	while(y<t.d)
 	{
 		int i=t.c+y;
@@ -2699,7 +2702,9 @@ int EdSearch(TWin& t, int y, int x)
 		int len=vwLen[i];
 		while(x+n<=len)
 		{
-			if(EdMatch(p,x,n,len))
+			int a=vwText[p+x];
+			if((!edCase)&&(a>='A')&&(a<='Z'))a=a+32;
+			if((a==f)&&EdMatch(p,x,n,len))
 			{
 				edFoundY=y;
 				edFoundX=x;

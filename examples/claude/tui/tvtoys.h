@@ -516,8 +516,10 @@ void LfStep()
 		int dn=((y+1)%lfH)*PIX_W;
 		for(int x=0;x<lfW;x++)
 		{
-			int l=(x+lfW-1)%lfW;
-			int r=(x+1)%lfW;
+			int l=x-1;
+			if(x==0)l=lfW-1;
+			int r=x+1;
+			if(r==lfW)r=0;
 			int n=0;
 			if(lfAge[up+l]>0)n++;
 			if(lfAge[up+x]>0)n++;
@@ -537,8 +539,7 @@ void LfStep()
 		}
 	}
 	for(int y=0;y<lfH;y++)
-		for(int x=0;x<lfW;x++)
-			lfAge[y*PIX_W+x]=lfNew[y*PIX_W+x];
+		memmove(&lfAge[y*PIX_W],&lfNew[y*PIX_W],lfW*4);
 	lfGen++;
 	lfPop=pop;
 	tvDirty=1;

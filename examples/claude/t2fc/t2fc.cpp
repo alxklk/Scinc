@@ -398,18 +398,38 @@ void FcError(char* out, int max)
 }
 
 // The free space of the disk under a directory, or under the archive it is in.
+// Cuts the last part off a path of FC_PATH; 0 when it was at the top, now "/".
+int FcUpOne(char* path)
+{
+	int b=EdBase(path);
+	if(b<=1)
+	{
+		StrCpy(path,"/",FC_PATH);
+		return 0;
+	}
+	path[b-1]=0;
+	return 1;
+}
+
+// Digits and spaces as a number up to 9999, or bad for anything else.
+int FcDigits(char* s, int bad)
+{
+	int v=0;
+	for(int k=0;s[k]!=0;k++)
+	{
+		if((s[k]>='0')&&(s[k]<='9'))
+		{
+			if(v<1000)v=v*10+s[k]-'0';
+		}
+		else if(s[k]!=' ')return bad;
+	}
+	return v;
+}
+
 int FcDisk(char* path, char* out, int max)
 {
 	if(FcArcWhere(path)==0)return fs_disk(path,out,max);
-	int base=0;
-	int k=0;
-	while(fcArcFile[k]!=0)
-	{
-		if(fcArcFile[k]=='/')base=k;
-		k++;
-	}
-	fcArcFile[base]=0;
-	if(base==0)StrCpy(&fcArcFile[0],"/",FC_PATH);
+	FcUpOne(&fcArcFile[0]);
 	return fs_disk(&fcArcFile[0],out,max);
 }
 
@@ -638,22 +658,11 @@ void FcReload(int p)
 	StrCpy(&path[0],FcDirOf(p),FC_PATH);
 	int tries=0;
 	while(!FcLoad(p,&path[0],&keep[0]))
-	{
-		int base=0;
-		int k=0;
-		while(path[k]!=0)
+		if(!FcUpOne(&path[0]))
 		{
-			if(path[k]=='/')base=k;
-			k++;
-		}
-		if(base==0)
-		{
-			StrCpy(&path[0],"/",FC_PATH);
 			tries++;
 			if(tries>1)return;
 		}
-		else path[base]=0;
-	}
 }
 
 void FcReloadBoth()
@@ -667,15 +676,8 @@ void FcGoUp(int p)
 {
 	char* dir=FcDirOf(p);
 	if((dir[0]=='/')&&(dir[1]==0))return;
-	int base=0;
-	int k=0;
-	while(dir[k]!=0)
-	{
-		if(dir[k]=='/')base=k+1;
-		k++;
-	}
 	char left[256];
-	StrCpy(&left[0],&dir[base],256);
+	StrCpy(&left[0],&dir[EdBase(dir)],256);
 	char path[FC_PATH];
 	FcJoin(&path[0],dir,"..");
 	if(!FcLoad(p,&path[0],&left[0]))
@@ -1753,6 +1755,16 @@ void FcQForget(int p)
 {
 	fcQPath[(p^1)*FC_PATH]=0;
 	fcQTextPath[0]=0;
+}
+
+// Quick views work out again what to show; with media, pictures and videos open again.
+void FcQRedo(int media)
+{
+	for(int p=0;p<FC_MAXP;p++)
+	{
+		fcQPath[p*FC_PATH]=0;
+		if(media&&fcQuick[p])PvFree(PV_QUICK+p);
+	}
 }
 
 // Turns the quick view of panel p on or off. The other panel takes the keys.
@@ -6749,25 +6761,12 @@ void RunPanelPrefs()
 			for(int k=0;k<3;k++)
 				if(tvCtl[bar[side*3+k]].val)fcBarPos[side]=k;
 		// the seconds: digits only, up to ten minutes
-		int secs=0;
-		int bad=0;
-		char* qs=&tvCtl[qd].text[0];
-		for(int k=0;qs[k]!=0;k++)
-		{
-			if((qs[k]>='0')&&(qs[k]<='9'))
-			{
-				if(secs<1000)secs=secs*10+qs[k]-'0';
-			}
-			else if(qs[k]!=' ')bad=1;
-		}
+		int secs=FcDigits(&tvCtl[qd].text[0],fcQSecs);
 		if(secs>600)secs=600;
-		if(bad)secs=fcQSecs;
 		if(secs!=fcQSecs)
 		{
 			fcQSecs=secs;
-			// quick views look again
-			for(int q=0;q<FC_MAXP;q++)
-				fcQPath[q*FC_PATH]=0;
+			FcQRedo(0);
 		}
 		StrCpy(&fcTermCmd[0],&tvCtl[term].text[0],200);
 		if(h!=fcHidden)
@@ -6888,28 +6887,13 @@ void RunEditPrefs()
 		edWrap=tvCtl[wr].val;
 		edInvis=tvCtl[iv].val;
 		// digits only; anything else keeps the size there was
-		int tab=0;
-		char* tx=&tvCtl[ts].text[0];
-		for(int k=0;tx[k]!=0;k++)
-		{
-			if((tx[k]>='0')&&(tx[k]<='9'))
-			{
-				if(tab<100)tab=tab*10+tx[k]-'0';
-			}
-			else if(tx[k]!=' ')tab=-1000;
-		}
+		int tab=FcDigits(&tvCtl[ts].text[0],0);
 		if((tab>=1)&&(tab<=16))edTab=tab;
 		fcScanPics=tvCtl[sc].val;
 		if(tvCtl[tv].val!=fcTypeView)
 		{
 			fcTypeView=tvCtl[tv].val;
-			// quick views work out again what to show
-			for(int p=0;p<FC_MAXP;p++)
-				if(fcQuick[p])
-				{
-					fcQPath[p*FC_PATH]=0;
-					PvFree(PV_QUICK+p);
-				}
+			FcQRedo(1);
 		}
 		// new rates for the videos opened from now on; quick views open theirs again
 		pvFpsWin=FcFpsOf(tvCtl[fw].val);
@@ -6917,12 +6901,7 @@ void RunEditPrefs()
 		if(q!=pvFpsQuick)
 		{
 			pvFpsQuick=q;
-			for(int p=0;p<FC_MAXP;p++)
-				if(fcQuick[p])
-				{
-					fcQPath[p*FC_PATH]=0;
-					PvFree(PV_QUICK+p);
-				}
+			FcQRedo(1);
 		}
 		if(tvCtl[lz].val!=pvLanczos)
 		{
@@ -7509,16 +7488,7 @@ void FcCdOnExit()
 	if(!run_env("T2FC_PWD_FILE",&file[0],FC_PATH))return;
 	char dir[FC_PATH];
 	StrCpy(&dir[0],FcDirOf(fcActive),FC_PATH);
-	while((FcArcWhere(&dir[0])!=0)||!fs_isdir(&dir[0]))
-	{
-		int b=EdBase(&dir[0]);
-		if(b<=1)
-		{
-			StrCpy(&dir[0],"/",FC_PATH);
-			break;
-		}
-		dir[b-1]=0;
-	}
+	while(((FcArcWhere(&dir[0])!=0)||!fs_isdir(&dir[0]))&&FcUpOne(&dir[0])){}
 	if(!fs_save_begin(&file[0]))return;
 	fs_save_write(&dir[0],StrLen(&dir[0]));
 	fs_save_end(1);
