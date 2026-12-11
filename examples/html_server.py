@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # Serves the .html pages under a folder, and the .cpp programs compiled to pages
-# with Scinc -js on each request (or the compiler's messages if that fails).
-# Nothing else. Directory listings show only those and the folders that have
-# them somewhere inside.
+# with Scinc -js on each request (or the compiler's messages if that fails),
+# and the .img disk images (for the PC emulators' pages: download one, then
+# pick it in the page). Nothing else. Directory listings show only those and
+# the folders that have them somewhere inside.
 #   python3 html_server.py [folder [port [address [https_port]]]]
 #   (folder: default the one this script is in)
 #   (address 0.0.0.0: any connection). With https_port the pages are served
@@ -24,7 +25,7 @@ tls_port = int(sys.argv[4]) if len(sys.argv) > 4 else 0
 scinc = shutil.which('Scinc')
 
 def shown(name):
-    return name.endswith('.html') or name.endswith('.cpp')
+    return name.endswith('.html') or name.endswith('.cpp') or name.endswith('.img')
 
 def compile_page(real):
     """Scinc -js on the program; (page bytes, None) or (None, messages)."""
@@ -105,7 +106,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_fetch(urllib.parse.parse_qs(u.query).get('url', [''])[0])
         path = self.translate_path(self.path)
         if not self.allowed(path):
-            self.send_error(404, 'Only .html pages and .cpp programs are served here')
+            self.send_error(404, 'Only .html pages, .cpp programs and .img disk images are served here')
             return None
         real = os.path.realpath(path)
         if real.endswith('.cpp') and os.path.isfile(real):
@@ -195,5 +196,5 @@ if tls_port:
     tls.socket = c.wrap_socket(tls.socket, server_side=True)
     threading.Thread(target=tls.serve_forever, daemon=True).start()
     print('and at https://%s:%d/' % (addr, tls_port), flush=True)
-print('Serving the .html pages and .cpp programs of %s at http://%s:%d/' % (root, addr, port), flush=True)
+print('Serving the .html pages, .cpp programs and .img disks of %s at http://%s:%d/' % (root, addr, port), flush=True)
 http.server.ThreadingHTTPServer((addr, port), Handler).serve_forever()
