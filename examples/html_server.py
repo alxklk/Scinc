@@ -10,6 +10,8 @@
 #   over https there too, with a self-signed certificate made next to this
 #   script (the browser asks once to accept it): browsers give pages the
 #   camera and the microphone only over https, or from localhost.
+# prog.cpp?asm shows the program's bytecode with its source lines (Scinc -js
+# -list-asm); the program pages and the folder listings link to it.
 # The compiling happens in a temporary copy of the folder made of symlinks, so
 # nothing is written into the folder itself.
 # /fetch?url=<address> downloads a file for a page (pages can download only
@@ -27,8 +29,9 @@ scinc = shutil.which('Scinc')
 def shown(name):
     return name.endswith('.html') or name.endswith('.cpp') or name.endswith('.img')
 
-def compile_page(real):
-    """Scinc -js on the program; (page bytes, None) or (None, messages)."""
+def compile_page(real, asm=False):
+    """Scinc -js on the program; (page bytes, None) or (None, messages).
+    With asm, Scinc -js -list-asm, and the listing's text instead of the page."""
     rel = os.path.relpath(real, root)
     with tempfile.TemporaryDirectory(prefix='scinc_page_') as tmp:
         mir = os.path.join(tmp, 'm')
@@ -36,19 +39,65 @@ def compile_page(real):
         d = os.path.join(mir, os.path.dirname(rel))
         name = os.path.basename(rel)
         # these are written by Scinc; as symlinks they would lead into the folder
-        for out in (name + '.html', name + '.js', 'code.js'):
+        for out in (name + '.html', name + '.js', name + '.asm', 'code.js'):
             if os.path.lexists(os.path.join(d, out)):
                 os.remove(os.path.join(d, out))
         try:
-            r = subprocess.run([scinc, '-js', name], cwd=d, capture_output=True, timeout=120)
+            r = subprocess.run([scinc, '-js'] + (['-list-asm'] if asm else []) + [name],
+                               cwd=d, capture_output=True, timeout=120)
             msg = (r.stdout + r.stderr).decode('utf-8', 'replace')
         except subprocess.TimeoutExpired:
             return None, 'Scinc -js took longer than 120 seconds'
-        page = os.path.join(d, name + '.html')
+        page = os.path.join(d, name + ('.asm' if asm else '.html'))
+        if asm and 'Compilation terminated' in msg:
+            return None, msg
         if os.path.isfile(page) and not os.path.islink(page):
             with open(page, 'rb') as f:
                 return f.read(), None
         return None, msg or 'Scinc -js wrote no page'
+
+ASM_BUTTON = ('<a href="?asm" target="_blank" title="Bytecode with source lines" style="'
+              'position:fixed;right:6px;bottom:6px;z-index:2147483647;padding:2px 8px;'
+              'font:12px monospace;color:#fff;background:rgba(40,40,40,.6);border-radius:4px;'
+              'text-decoration:none">asm</a>')
+
+def with_asm_button(page):
+    """The program page with a small link to its listing, in a corner."""
+    i = page.rfind(b'</body>')
+    b = ASM_BUTTON.encode('utf-8')
+    return page[:i] + b + page[i:] if i >= 0 else page + b
+
+def asm_page(title, text):
+    """The -list-asm listing as a page: source lines, function names and
+    instructions in their own colours."""
+    rows = []
+    for line in text.split('\n'):
+        e = html.escape(line)
+        if line.startswith(';   '):
+            rows.append('<div class="src">%s</div>' % e)
+        elif line.startswith('; '):
+            rows.append('<div class="fn">%s</div>' % e)
+        elif line[:4].isdigit() and line[4:5] == ' ':
+            op, _, rest = line[5:].partition(' ')
+            code, sc, comment = rest.partition(' ; ')
+            rows.append('<div><span class="ad">%s</span> <span class="op">%s</span> %s%s</div>' % (
+                line[:4], html.escape(op), html.escape(code),
+                '<span class="cm"> ; %s</span>' % html.escape(comment) if sc else ''))
+        else:
+            rows.append('<div class="dt">%s</div>' % e)
+    return ('<!doctype html><meta charset="utf-8"><title>%s: asm</title>'
+            '<style>body{margin:0;background:#1e1e1e;color:#d4d4d4;font:13px/1.35 monospace}'
+            'header{position:sticky;top:0;background:#333;padding:6px 10px}'
+            'header a{color:#9cdcfe}#l{white-space:pre;padding:8px 10px}#l div{min-height:1.35em}'
+            '.nosrc .src{display:none}'
+            '.src{color:#6a9955;font-weight:bold}.fn{color:#dcdcaa;font-weight:bold;margin-top:10px}.ad{color:#777}.op{color:#569cd6}'
+            '.cm{color:#888}.dt{color:#ce9178}'
+            'label{margin-left:16px}</style>'
+            '<header>%s: bytecode with source lines &nbsp; <a href="?">run the program</a>'
+            '<label><input type="checkbox" id="hs"> hide source lines</label></header>'
+            '<div id="l">%s</div><script>document.getElementById("hs").onchange=function(){'
+            'document.body.classList.toggle("nosrc",this.checked)}'
+            '</script>' % (title, title, ''.join(rows))).encode('utf-8')
 
 def has_pages(d):
     try:
@@ -110,7 +159,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return None
         real = os.path.realpath(path)
         if real.endswith('.cpp') and os.path.isfile(real):
-            return self.send_program(real)
+            return self.send_program(real, u.query == 'asm')
         return super().send_head()
 
     def send_fetch(self, url):
@@ -138,9 +187,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         return io.BytesIO(body)
 
-    def send_program(self, real):
+    def send_program(self, real, asm=False):
         import io
-        page, msg = compile_page(real)
+        page, msg = compile_page(real, asm)
+        if page is not None:
+            if asm:
+                page = asm_page(html.escape(os.path.relpath(real, root)), page.decode('utf-8', 'replace'))
+            else:
+                page = with_asm_button(page)
         if page is None:
             title = html.escape(os.path.relpath(real, root))
             page = ('<!doctype html><meta charset="utf-8"><title>%s: errors</title>'
@@ -165,7 +219,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             elif e.is_file() and shown(e.name):
                 names.append(e.name)
         title = html.escape(urllib.parse.unquote(self.path))
-        rows = ''.join('<li><a href="%s">%s</a></li>' % (urllib.parse.quote(n), html.escape(n))
+        rows = ''.join('<li><a href="%s">%s</a>%s</li>' % (
+                           urllib.parse.quote(n), html.escape(n),
+                           ' <a href="%s?asm" style="font-size:smaller">asm</a>' % urllib.parse.quote(n)
+                           if n.endswith('.cpp') else '')
                        for n in names)
         up = '' if os.path.realpath(path) == root else '<li><a href="../">../</a></li>'
         body = ('<!doctype html><meta charset="utf-8"><title>%s</title>'

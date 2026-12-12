@@ -10,14 +10,18 @@ is in [Bytecode.md](Bytecode.md).
 | 1. destination passing | `Process.h`, expression code generation | an expression's result goes straight into the variable it is assigned or returned to | always on |
 | 2. copy removal and NRVO | `ProcessCopyOpt`, `Process.h` | removes copies of results and temporaries in the finished code of each function; after inlining, also the `this` of inlined method bodies | `-rvo=0` turns it off |
 | 3. inlining | `ProcessInline`, `Process.h` | copies small functions into the places that call them | `-inline=N`, default 14, `-inline=0` off |
-| (then 2 again) | | removes the copies around the inlined bodies | |
+| (then 2 again) | | removes the copies around the inlined bodies; simplifies the loads of scratch registers (fields through pointers and references); copies an array element to or from a variable in one instruction | |
 | 4. instruction forms | `ProcessMovs`, `ProcessConstOperands` | `MOV n` → `MOV1/4/8`; a constant operand → `ADDC`, `JLSC`, ... | always on |
+| 5. loop back jumps | `ProcessLoopJumps`, `Process.h` | a loop's `JMP top` to its integer exit test becomes the inverted test, jumping into the body | off with `-rvo=0` |
 
-`Scinc -v` prints what stages 2 and 3 did:
+`Scinc -v` prints what stages 2, 3 and 5 did, here for
+`claude/perf_suite/fib_fixed.cpp`:
 
-    Inlined 51 calls (limit 14 instructions)
-    NRVO in 17 functions, 7 copies removed
-    this folded in 30 inlined method bodies
+    Inlined 19 calls (limit 14 instructions)
+    NRVO in 8 functions, 79 copies removed
+    this folded in 3 inlined method bodies
+    scratch registers: 9 OFFS folded, 4 reloads removed, 0 loads made direct, 49 array elements in one instruction, 12 element loads/stores fused (LDX..STP)
+    loop back jumps made exit tests: 33
 
 ## How a call works
 
@@ -240,7 +244,7 @@ it walks every path from an instruction, through the jumps, to the next
 write or read of the same bytes. A call reads only the part of the call
 area its callee reads, and everything whose address has been taken.
 
-It makes five changes:
+It makes six changes:
 
 - **NRVO:** when every `return` copies the same local (or temporary) `r`
   into the result slot, right before the function returns, `r` is placed
@@ -257,6 +261,10 @@ It makes five changes:
 - **this folding** (after inlining): an inlined method body on a local or
   global object reaches its fields through `this`; those become the
   object's own places and the `IAM`/`NOTME` pair goes. See below.
+- **Scratch registers** (after inlining): a field through a pointer or a
+  reference, or an array element, is loaded with fewer instructions, and
+  after inlining a reference to a known variable reads that variable. See
+  below.
 
 Removed instructions are deleted. Jumps, `SWITCH` tables, call links,
 function addresses and the source-line map are moved to match.
@@ -380,6 +388,353 @@ The rules, checked for each `IAM`...`NOTME`:
 Over the 138 test programs, 299 of 496 pairs go (−2.7% instructions). The
 rest are calls that weren't inlined and calls through a pointer. Tested in
 `examples/claude/tests/this_fold.cpp` (24 checks).
+
+### Scratch registers
+
+A field through a pointer or reference goes through a scratch register:
+`SARn p` loads the address in `p` into `san`, then `san[k]` is the byte `k`
+from it. Each access was compiled on its own: compute the field's address,
+load it, use it. `float2.cpp`, `operator+(const float2& r)`:
+
+```
+before                              after
+OFFS rsp[-12], rsp[-48], 0          SAR2 rsp[-48]
+SAR2 rsp[-12]                       FADD rsp[-44], this[0], sa2[0]
+FADD rsp[-44], this[0], sa2[0]      FADD rsp[-36], this[8], sa2[8]
+OFFS rsp[-12], rsp[-48], 8
+SAR2 rsp[-12]
+FADD rsp[-36], this[8], sa2[0]
+```
+
+Three rewrites at each load `SARn S`:
+
+1. **`OFFS t,p,k` before it:** the load reads `p` and the uses get `+k`;
+   the `OFFS` goes. `t` must not be read again; `p` must not change in
+   between.
+2. **A register already holds the same pointer:** an earlier load of `S`,
+   in straight code, with `S` not written since, no call, and that register
+   not loaded again until the last use. The load goes; its uses read that
+   register. `n->v=n->v+1` loaded the same pointer into `sa0` and `sa1`:
+   now `SAR0 rsp[-20]; ADDC sa0[0], sa0[0], 1`.
+3. **`S` was set by `LEA S,X`** (in straight code, not written since): the
+   uses read `X+k` directly and the load goes; the `LEA` too, when nothing
+   reads `S` afterwards. An inlined method with a reference parameter then
+   reads the argument itself. `c=a+b` with the `operator+` above:
+
+```
+before                              after
+LEA rsp[-20], rsp[-144]             FADD rsp[-16], rsp[-160], rsp[-144]
+OFFS rsp[16], rsp[-20], 0           FADD rsp[-8], rsp[-152], rsp[-136]
+SAR2 rsp[16]
+FADD rsp[-16], rsp[-160], sa2[0]
+OFFS rsp[16], rsp[-20], 8
+SAR2 rsp[16]
+FADD rsp[-8], rsp[-152], sa2[0]
+```
+
+The uses of a load are the instructions after it up to the next load of the
+register, a jump, a jump target, a call or an `ADDSP`; past that point the
+register must not be read before it is loaded again, on any path. A
+register is never assumed to survive a call: the callee may load it (the
+VM doesn't save them; the native C code passes them through).
+
+They run only in the pass after inlining. Before it, they would shrink
+small functions under the inline limit: in `reversi.cpp` 2,720 calls were
+inlined instead of 1,071 and the code doubled.
+
+Over 174 programs of `claude/` and `games/`: 2,355,245 → 2,314,020
+instructions (−1.75%), `OFFS` 53,190 → 20,875, scratch loads 198,814 →
+190,513; no program grew. The fixed-point programs of the perf suite were
+4–5% faster. Test: `examples/claude/tests/scratch_regs.cpp` (22 checks).
+
+#### Array elements
+
+`a[i]` was three instructions before the element could be used: the array's
+address (`LEA t, a`, or `MOV4 t, p` for an array through a pointer), plus
+`i*size` (`IDX t, i, 4`), into a register (`SARn t`). Six instructions do
+it in one, `IDX` with a scratch register as its destination:
+
+| | |
+|---|---|
+| `SARXn X, i, k` | `san = &X + [i]*k`: local or global arrays, `this->d[i]`, `r.d[i]`, string literals |
+| `SARPn p, i, k` | `san = [p] + [i]*k`: an array through a pointer |
+
+Rewrite 0, before the three above: at `SARn t`, when `t` was last written
+by `LEA t,X` (`MOV4 t,p`) and `IDX t,i,k` and isn't read again, the load
+becomes `SARXn X,i,k` (`SARPn p,i,k`) and the two go. `X`, `p` and `i`
+must hold the same at the load as at the `LEA` and `IDX` (on a register or
+`this`: right before it). When they may not (the register `X` is on is
+loaded again in between), the new instruction goes where the `IDX` was,
+if register `n` is neither read nor loaded from there to the load; the
+load goes instead. `fixed.h:280`, `digits[i]*right.digits[j]`:
+
+```
+before                               after
+SAR1 rsp[-1316]                      SAR1 rsp[-1316]
+LEA rsp[-16], sa1[4]                 SARX2 sa1[4], rsp[-40], 4
+IDX rsp[-16], rsp[-40], 4            SARX1 this[4], rsp[-48], 4
+SARX1 this[4], rsp[-48], 4           MUL rsp[-32], sa1[0], sa2[0]
+SAR2 rsp[-16]
+MUL rsp[-32], sa1[0], sa2[0]
+```
+ Rewrite 2 then removes a second load of the same
+element (same base, index and size, neither changed in between); rewrite 3
+turns `SARPn p,i,k` into `SARXn X,i,k` when `p` was set by `LEA p,X`.
+
+`fixed.h`, `ret.digits[index]+=rd; carry=ret.digits[index]/10;
+ret.digits[index]=ret.digits[index]%10;`:
+
+```
+before                               after
+LEA rsp[-28], rsp[-1308]             SARX0 rsp[-1308], rsp[-36], 4
+IDX rsp[-28], rsp[-36], 4            ADD sa0[0], sa0[0], rsp[-32]
+SAR0 rsp[-28]                        DIVC rsp[-44], sa0[0], 10
+ADD sa0[0], sa0[0], rsp[-32]         MODC sa0[0], sa0[0], 10
+LEA rsp[-28], rsp[-1308]
+IDX rsp[-28], rsp[-36], 4
+SAR1 rsp[-28]
+DIVC rsp[-44], sa1[0], 10
+LEA rsp[-28], rsp[-1308]
+IDX rsp[-28], rsp[-36], 4
+LEA rsp[-20], rsp[-1308]
+IDX rsp[-20], rsp[-36], 4
+SAR0 rsp[-28]
+SAR1 rsp[-20]
+MODC sa0[0], sa1[0], 10
+```
+
+`for(i...) s+=a[i];` with `int* a`: `SARP2 rsp[-24], rsp[-12], 4;
+ADD rsp[-20], rsp[-20], sa2[0]`, 4 instructions a turn instead of 6.
+
+#### Functions without a plain frame
+
+A function with an inlined body that keeps its own `ADDSP` (an early
+`return` inside it, say) has no plain frame, and the other rewrites skip
+it; the CPU step of every emulator is one. Rewrites 0–3 still run there,
+with stricter rules:
+
+- any write through a pointer may change `S`, `p` or `i`;
+- the temporary `t` of rewrites 0 and 1 goes only when no pointer can reach
+  it: above SP or in an inlined body's frame when no address is taken
+  there; in the function's own temporaries when none of them has its
+  address taken. Where an offset is in the function's frame is found along
+  the paths (an inlined body's early return has its own `ADDSP -n` before
+  the jump); where two paths disagree, nothing is assumed;
+- the walk that checks `t` is not read again follows `ADDSP`, moving its
+  offset; a call ends it only while `t` is above SP;
+- the `LEA` of rewrite 3 stays.
+
+#### Results
+
+Over the same 174 programs: 2,314,020 → 2,044,041 instructions (−11.7%),
+`IDX` 137,542 → 15,529, `LEA` 137,021 → 32,883, `OFFS` 20,875 → 1,386; no
+program grew. Executed instructions (profiling build, same runs):
+
+| program | before | after | |
+|---|---|---|---|
+| `micro_array` | 450.5M | 286.7M | −36.4% |
+| `jm_muller_fixed` | 1983.6M | 1214.9M | −38.8% |
+| `sqrt_2_ratapprox_fixed` | 1075.5M | 658.1M | −38.8% |
+| `pi_fixed` | 253.2M | 157.9M | −37.6% |
+| `factorial_fixed` | 258.8M | 168.9M | −34.7% |
+| `fib_fixed` | 192.3M | 139.5M | −27.5% |
+| `dragon` | 69.3M | 56.5M | −18.5% |
+| `out_music` | 1273.8M | 1153.7M | −9.4% |
+| ZX Spectrum, 1200 frames | 909.5M | 677.5M | −25.5% |
+| C64, 1500 frames | 890.8M | 677.8M | −23.9% |
+| PC/XT, boot | 244.8M | 207.2M | −15.4% |
+
+Time (perf suite, VM, median of 7, against the compiler before this):
+`micro_array` 0.830 → 0.576 s (1.44x), `jm_muller_fixed` 3.97 → 2.71 s
+(1.47x), `sqrt_2_ratapprox_fixed` 2.17 → 1.47 s (1.48x), `pi_fixed` 1.44x,
+`sqrt_fixed` 1.43x, `factorial_fixed` 1.32x, `fib_fixed` 1.27x, `pi_c`
+1.17x, `dragon` 1.06x, `out_music` 1.05x; the programs without arrays
+unchanged. `examples/claude/perf_suite/report_array_vm.json`.
+
+Test: `examples/claude/tests/array_elems.cpp` (27 checks).
+
+Two-dimensional arrays need nothing more: the row goes into one register
+and the element is taken from it, `m[r][q]` is `SARX1 glob[708], r, 16;
+SARX2 sa1[0], q, 4`.
+
+Left: a loop-invariant base (`SARPn p,i,k` where `p` was set before the
+loop by `LEA p,X`) stays a pointer load: turning it into `SARXn X,...`
+needs to know nothing in the loop writes `p`. `&a[i]` keeps `LEA` and
+`IDX`: its value is stored, not used through a register, and one
+instruction would need four operands (`&a[i]` is 0.46% of executed
+instructions in `dragon`, about 0 elsewhere).
+
+A fourth scratch register: not worth it. In straight code a load repeating
+a still-valid earlier one whose register was reused is at most 0.7% of
+executed instructions (`dragon`), 0 in the fixed-point programs and the
+emulators. The rest is loads repeated every turn of a loop: `SAR1
+rsp[-1316]` (`&right` in `fixed.h:280`, 4% of the fixed-point programs) and
+`SARPn` with a loop-invariant pointer (11% of `dragon`). Keeping those
+needs loop-invariant analysis, and then the three registers do: in the
+loop at `fixed.h:280`, `&right` and `&digits[i]` (both the same every
+turn) would keep two registers, and the two element loads that change
+every turn would share the third.
+
+Loop-invariant loads: postponed (TODOFIX #94). They are 7.5–8.4% of
+executed instructions in four fixed-point programs, 4–5% in two more, 2.8%
+on the PC/XT, 0 elsewhere; doing it needs stage 2 to insert instructions
+before a loop, which it can't yet.
+
+#### Element copies
+
+When an element only goes to or from a variable (`x=a[i]`, `a[i]=x`),
+the load of its address and the copy become one instruction. The width
+is in the opcode (1, 4 or 8 bytes: `char`, `int`, `double`) and is also
+the element size; a field offset is added to the base:
+
+| before | after | C++ |
+|---|---|---|
+| `SARXn a,i,4` `MOV4 x, san[0]` | `LDX4 x, a, i` | `x=a[i]` |
+| `SARXn a,i,4` `MOV4 san[0], x` | `STX4 a, i, x` | `a[i]=x` |
+| `SARXn a,i,4` `MOV4 x, san[8]` | `LDX4 x, a+8, i` | an offset left on the use goes into the base |
+| `SARPn p,i,8` `MOV8 x, san[0]` | `LDP8 x, p, i` | `x=p[i]` |
+
+It runs last in stage 2, once the other rewrites have settled. The
+address register isn't loaded any more, so the copy must be the load's
+only use: nothing may read the register before it is loaded again, on any
+path (the same check the reload removal uses). Not fused: an element
+read and written in one statement (`a[i]+=x`, the register is used
+twice), arithmetic on the element (`s+=a[i]`), an element size different
+from the width (a struct element's field), and a field through a pointer
+(`p[i].f`: the offset has nowhere to go).
+
+The hot loop of `fixed::operator+` (`fixed.h:195`, after the loop-jump
+change):
+
+```
+before                                   after
+0244 JGEC 16, rsp[-20836], 2600          0242 JGEC 13, rsp[-20836], 2600
+0245 SARX1 this[4], rsp[-20836], 4       0243 LDX4 rsp[-20832], this[4], rsp[-20836]
+0246 MOV4 rsp[-20832], sa1[0]
+0247 SAR1 rsp[-52060]                    0244 SAR1 rsp[-52060]
+0248 SARX1 sa1[4], rsp[-20836], 4        0245 LDX4 rsp[-20828], sa1[4], rsp[-20836]
+0249 MOV4 rsp[-20828], sa1[0]
+0250 ADD rsp[-20820], rsp[-20832], ...   0246 ADD rsp[-20820], rsp[-20832], ...
+...                                      ...
+0256 SARX0 rsp[-31244], rsp[-20836], 4   0252 STX4 rsp[-31244], rsp[-20836], rsp[-20824]
+0257 MOV4 sa0[0], rsp[-20824]
+0258 INC rsp[-20836]                     0253 INC rsp[-20836]
+0259 JLSC -14, rsp[-20836], 2600         0254 JLSC -11, rsp[-20836], 2600
+```
+
+`a=digits[i]`, `b=right.digits[i]` and `ret.digits[i]=res` take one
+instruction each: a turn of the loop is 12 instructions instead of 15.
+
+Results, against the compiler with the loop-jump change. Executed
+instructions are from the profiling build, host instructions from
+cachegrind (both are the same on every run); times are medians on a quiet
+machine, the emulators' own time per emulated frame in turbo mode (`-f
+-b`, 44 windows of 250 frames each):
+
+| program | executed instructions | host instructions | time |
+|---|---|---|---|
+| `fib_fixed` | 123.9M → 107.9M (−12.9%) | −6.9% | 0.321 s → 0.292 s, 1.10x |
+| ZX Spectrum | 660.1M → 619.7M (−6.1%) | | 1.131 → 1.101 ms a frame, 1.03x |
+| C64 | 651.3M → 614.3M (−5.7%) | | 1.310 → 1.190 ms a frame, 1.10x |
+| `dragon` | 55.3M → 54.0M (−2.4%) | −0.6% | 1.01x |
+| PC/XT (boot) | 205.6M → 203.5M (−1.0%) | | |
+| `pi_fixed` | 154.8M → 153.1M (−1.0%) | | 1.00x |
+| `out_music` | 1148.6M → 1138.6M (−0.9%) | −0.5% | 1.01x |
+| `factorial_fixed` | 155.9M → 154.7M (−0.8%) | | |
+| `micro_array`, `jm_muller_fixed`, `sqrt_fixed` | 0 to −0.1% | | |
+
+Unlike the loop-jump change, this one shows in time: the two removed
+instructions per element cost a full dispatch with operand decoding,
+where a `JMP` costs almost nothing. The emulators gain because their
+memory and register reads are exactly these copies. (Host instructions
+for the emulators aren't in the table: in turbo mode they draw pictures
+by wall-clock time, so the count depends on the speed.)
+
+Test: `claude/tests/element_moves.cpp`.
+
+### Loop back jumps
+
+A loop compiles to its exit test at the top and a `JMP` back to it at the
+bottom. When that test is an integer comparison whose exit is the
+instruction right after the `JMP`, the `JMP` becomes the inverted test,
+jumping to the instruction after the top one. `Sum` in a demo:
+
+```
+before                                  after
+0011 JGE 5, rsp[-12], rsp[-28]          0011 JGE 5, rsp[-12], rsp[-28]
+0012 SARP2 rsp[-24], rsp[-12], 4        0012 SARP2 rsp[-24], rsp[-12], 4
+0013 ADD rsp[-20], rsp[-20], sa2[0]     0013 ADD rsp[-20], rsp[-20], sa2[0]
+0014 INC rsp[-12]                       0014 INC rsp[-12]
+0015 JMP -4                             0015 JLS -3, rsp[-12], rsp[-28]
+```
+
+The top test still runs once, on entry; every further turn runs one
+instruction fewer. It works on every integer form (`JLS`…`JNE`, the
+constant forms `JLSC`…, `JMPZ`/`JMPNZ`) and needs nothing to be checked:
+the test only reads, and any way of reaching the `JMP` (`continue`, the
+end of the body) behaves the same. Float tests (`FJN…`) have no exact
+inverse because of NaN, and keep the `JMP`. Loops whose exit test needs
+an instruction first (`ADDC t, n, 1; JGE …`) also keep it: copying that
+instruction would need stage 2 to insert code (TODOFIX #94).
+
+#### Example: `fixed::operator+`
+
+The hot loop of `claude/perf_suite/fib_fixed.cpp` adds two 2600-digit
+numbers (`fixed.h:195`):
+
+```cpp
+for(int i=0;i<FIXED_DIGITS;i++)
+{
+	int a=digits[i];
+	int b=right.digits[i];
+	int res=a+b+carry;
+	...
+	ret.digits[i]=res;
+}
+```
+
+```
+before                                   after
+0244 JGEC 16, rsp[-20836], 2600          0244 JGEC 16, rsp[-20836], 2600
+0245 SARX1 this[4], rsp[-20836], 4       0245 SARX1 this[4], rsp[-20836], 4
+...                                      ...
+0257 MOV4 sa0[0], rsp[-20824]            0257 MOV4 sa0[0], rsp[-20824]
+0258 INC rsp[-20836]                     0258 INC rsp[-20836]
+0259 JMP -15                             0259 JLSC -14, rsp[-20836], 2600
+```
+
+A turn of the loop was 16 instructions (the `JMP`, then the test at
+0244); now it is 15. The loop that clears `ret.digits` just before it
+goes from 5 to 4 (`JMP -4` → `JLSC -3, rsp[-20844], 2600`). Nothing
+else in the function changes.
+
+#### Results
+
+Executed instructions (profiling build) and run time (median of 7 runs,
+the compiler before this step vs after it):
+
+| program | instructions before | after | change | time before | after | speed-up |
+|---|---|---|---|---|---|---|
+| `micro_int` | 600.0M | 500.0M | −16.7% | 1.268 s | 1.117 s | 1.13x |
+| `micro_array` | 286.7M | 245.8M | −14.3% | 0.617 s | 0.518 s | 1.19x |
+| `fib_fixed` | 139.5M | 123.9M | −11.2% | 0.366 s | 0.366 s | 1.00x |
+| `factorial_fixed` | 168.9M | 155.9M | −7.7% | 0.516 s | 0.515 s | 1.00x |
+| C64 (a BASIC program) | 677.8M | 651.3M | −3.9% | | | |
+| ZX Spectrum (`PRINT 2+2`) | 677.5M | 660.1M | −2.6% | | | |
+| `pi_fixed` | 157.9M | 154.8M | −2.0% | 0.366 s | 0.365 s | 1.00x |
+| `dragon` | 56.5M | 55.3M | −2.1% | 0.315 s | 0.315 s | 1.00x |
+| PC/XT (boot) | 207.2M | 205.6M | −0.8% | | | |
+
+Run time follows only in the tight loops. An unconditional `JMP` is the
+cheapest instruction in the VM: no operands to read, and the jump is
+always predicted. In a 3–4 instruction loop (`micro_*`) it is a large
+share of the time; in `fib_fixed`'s 16-instruction loop, with two array
+loads and a conditional, the time saved is within the measurement noise.
+(Compilation is under 15 ms for all of these, so the times are the
+programs.) The emulators run in real time, so their gain is spare CPU,
+not speed.
+
+Test: `claude/tests/loop_jumps.cpp`.
 
 ## 3. Inlining
 
@@ -566,20 +921,33 @@ Left:
    with an empty frame would drop their `ADDSP` pair. Unused locals could
    be packed.
 3. **Copy propagation across joins:** done on 2026-12-12 (Join above).
-4. **Constant folding after inlining:** `h=f*f+1` converts the int 1 to a
-   float at run time each time (`I2F rsp[-48], glob[40]`). A float constant
-   in the pool would do, and the front end could do it as well.
+4. **Int literals next to a float:** done on 2026-12-12. `h=f*f+1`
+   converted the int 1 to a float at run time each time
+   (`I2F rsp[-48], glob[40]`); now the compiler puts the float in the
+   constant pool, and `f*10` or `x/2` become `FMULC`/`FDIVC`. The 5,537
+   such `I2F`s in `claude/` and `games/` are gone (test
+   `claude/tests/int_const_float.cpp`). Folding whole constant expressions
+   after inlining (an inlined `Scale(2)` computing `3*2-1`) is still open.
 5. **Inlining non-leaf bodies** leaves an inner `ADDSP` pair, and stage 2
    then skips the whole caller. For example, an inlined
    `float len(float x, float y){return sqrt(x*x+y*y);}` still copies
    `sqrt`'s result twice: into `len`'s result slot inside the pair, then to
    where `len`'s value goes. Moving the copied body's offsets instead,
    as for leaves, would let stage 2 work there too.
-6. **Real RVO** (the callee builds the result in the caller's variable)
-   needs a hidden pointer argument, as in C++. That changes the calling
-   convention for the VM, the JIT, the JS and native back ends, and the
-   natives' callbacks. With inlining most small struct functions don't
-   make a call any more, so this is worth it only for big ones.
+6. **Real RVO: not planned** (decided 2026-12-12). The callee would build
+   the result in the caller's variable through a hidden pointer argument,
+   as in C++. It would save one copy (result slot -> variable) per call
+   that isn't inlined and returns a struct. The cost:
+   - every access to the result in the callee goes through the pointer
+     (`SAR0`, then `sa0[N]`);
+   - `p=F(p)` needs an alias rule (C++ uses RVO only to initialise);
+   - the calling convention changes for the VM, `ICALL`, the JS and native
+     back ends, and natives calling back into Scinc.
+
+   Small struct functions are inlined, and an inlined body writes straight
+   into the destination. That leaves big functions, where the call costs
+   far more than the one copy. For a hot one, raise `-inline=N` or pass the
+   result by reference.
 7. **`this` folding:** done on 2026-12-12 (this folding above), for
    objects on the stack or in globals. 197 of the 496 pairs still stay.
    Two more cases could go:

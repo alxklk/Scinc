@@ -193,6 +193,12 @@ FIN      | n                      | stop the program                            
 Bytecode | Operands         | Action                                      | C++
 ---------|------------------|---------------------------------------------|---------------------
 SAR0 SAR1 SAR2 | src        | `SAn=[src]`: load a pointer into a scratch address register | `*p`, `p->x`
+SARX0 SARX1 SARX2 | X, i, size | `SAn=&X+[i]*size`: an array element's address into a scratch address register | `a[i]`, `p->a[i]`
+SARP0 SARP1 SARP2 | p, i, size | `SAn=[p]+[i]*size`: the same through a pointer | `p[i]`
+LDX1 LDX4 LDX8 | d, X, i | `[d]=[&X+[i]*w]`, w = 1, 4 or 8: an element copied out in one instruction | `x=a[i]`
+STX1 STX4 STX8 | X, i, s | `[&X+[i]*w]=[s]`: an element copied in | `a[i]=x`
+LDP1 LDP4 LDP8 | d, p, i | `[d]=[[p]+[i]*w]`: the same through a pointer | `x=p[i]`
+STP1 STP4 STP8 | p, i, s | `[[p]+[i]*w]=[s]` | `p[i]=x`
 LEA      | dst, src         | `[dst]=&src` (the address itself)           | `&a`
 IDX      | dst, src, size   | `[dst]+=[src]*size`                         | `&a[i]`
 OFFS     | dst, src, k      | `[dst]=[src]+k`                             | `&p->x`
