@@ -580,3 +580,19 @@ Left:
    convention for the VM, the JIT, the JS and native back ends, and the
    natives' callbacks. With inlining most small struct functions don't
    make a call any more, so this is worth it only for big ones.
+7. **`this` folding:** done on 2026-12-12 (this folding above), for
+   objects on the stack or in globals. 197 of the 496 pairs still stay.
+   Two more cases could go:
+   - **Calls to plain functions inside the block.** A free function
+     never reads `this`; a method it calls sets its own with `IAM`. So
+     only a `CALL` to a method of the same object (which takes `this` in
+     the register) has to stop the folding, not every `CALL`. The link
+     says which function a `CALL` goes to; an `ICALL` would still stop it.
+   - **Objects through a pointer** (`SAR0 p; IAM sa0[0]`). If nothing in
+     the block writes `sa0` (no `SAR0`, no nested `IAM` through a
+     pointer), `this[N]` could become `sa0[N]`. The block keeps the
+     `SAR0` but loses the `IAM`/`NOTME` pair. Arrays of objects and
+     `p->M()` in loops would gain most.
+
+   Calls that aren't inlined keep their pair either way: the body is
+   compiled once for every caller.
