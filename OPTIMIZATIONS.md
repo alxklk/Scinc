@@ -8,7 +8,7 @@ is in [Bytecode.md](Bytecode.md).
 | stage | where (`scinc-lang`) | what | switch |
 |---|---|---|---|
 | 1. destination passing | `Process.h`, expression code generation | an expression's result goes straight into the variable it is assigned or returned to | always on |
-| 2. copy removal and NRVO | `ProcessCopyOpt`, `Process.h` | removes copies of results and temporaries in the finished code of each function | `-rvo=0` turns it off |
+| 2. copy removal and NRVO | `ProcessCopyOpt`, `Process.h` | removes copies of results and temporaries in the finished code of each function; after inlining, also the `this` of inlined method bodies | `-rvo=0` turns it off |
 | 3. inlining | `ProcessInline`, `Process.h` | copies small functions into the places that call them | `-inline=N`, default 14, `-inline=0` off |
 | (then 2 again) | | removes the copies around the inlined bodies | |
 | 4. instruction forms | `ProcessMovs`, `ProcessConstOperands` | `MOV n` → `MOV1/4/8`; a constant operand → `ADDC`, `JLSC`, ... | always on |
@@ -17,6 +17,7 @@ is in [Bytecode.md](Bytecode.md).
 
     Inlined 51 calls (limit 14 instructions)
     NRVO in 17 functions, 7 copies removed
+    this folded in 30 inlined method bodies
 
 ## How a call works
 
@@ -239,7 +240,7 @@ it walks every path from an instruction, through the jumps, to the next
 write or read of the same bytes. A call reads only the part of the call
 area its callee reads, and everything whose address has been taken.
 
-It makes four changes:
+It makes five changes:
 
 - **NRVO:** when every `return` copies the same local (or temporary) `r`
   into the result slot, right before the function returns, `r` is placed
@@ -253,6 +254,9 @@ It makes four changes:
 - **Forward:** `MOVn t,a` followed (in the same straight run) by an
   instruction that reads `t` makes that instruction read `a`, and the
   `MOV` goes, when nothing reads `t` afterwards.
+- **this folding** (after inlining): an inlined method body on a local or
+  global object reaches its fields through `this`; those become the
+  object's own places and the `IAM`/`NOTME` pair goes. See below.
 
 Removed instructions are deleted. Jumps, `SWITCH` tables, call links,
 function addresses and the source-line map are moved to match.
@@ -328,6 +332,54 @@ Scalars work the same way:
 - **Block copies whose ends may overlap** (both through pointers): kept.
 
 The cases are tested in `examples/claude/tests/return_copies.cpp`.
+
+### this folding
+
+A method call is wrapped in `IAM obj` / `NOTME`. `IAM` saves `this` and
+sets it to `&obj`; the body reaches the fields as `this[N]`; `NOTME` brings
+the old `this` back. After a body is inlined, `obj` is often a local or a
+global, and `this[N]` is then a known place. `float2.cpp`, `y=x*1.5`:
+
+```
+before                              after
+IAM rsp[-72]
+FMUL rsp[-16], this[0], rsp[-24]    FMUL rsp[-16], rsp[-72], rsp[-24]
+FMUL rsp[-8], this[8], rsp[-24]     FMUL rsp[-8], rsp[-64], rsp[-24]
+MOV rsp[-56], rsp[-16], 16          MOV rsp[-56], rsp[-16], 16
+NOTME
+```
+
+That removes two instructions and a push and pop of `this` per call. It
+also helps the rest of stage 2: `IAM rsp[-72]` takes `x`'s address, so
+stage 2 treated `x` as reachable through a pointer in the whole function
+and kept every copy involving it. Without the `IAM`, `x` is an ordinary
+local again.
+
+The rules, checked for each `IAM`...`NOTME`:
+
+- **The object is on the stack or a global** (`IAM rsp[...]`,
+  `IAM glob[...]`). Through a pointer (`p->M()` is `SAR0 p; IAM sa0[0]`)
+  it stays: the body may load other pointers into `sa0`.
+- **No `CALL` or `ICALL` inside.** A method that calls another method of
+  the same object (`Foo(){ Bar(); }`) passes `this` on in the register,
+  with no `IAM` of its own. Native calls are fine: built-in functions and
+  native class methods (`Graph`, `CSound`, `CWinSys`, which have no fields
+  and get no `IAM`) take only their arguments. (A native could read
+  `ScincVM::segs[SEG_THIS]`; none does, and `ScincVM.h` now says not to.)
+- **No jump into or out of the block, no `RET`.** An inlined body's
+  `return` is a jump to its end, inside the block.
+- **`ADDSP` inside** (a body that still has its own frame): after
+  `ADDSP 32`, the object at `rsp[-196]` is at `rsp[-228]`. The shift must
+  be the same at both ends of each jump and zero at `NOTME`.
+- **Nested blocks:** a method on a member, `IAM this[16]`, refers to the
+  outer object: it becomes `IAM rsp[-180]` and is folded in turn. Inside an
+  inner block that stays, `this[]` belongs to the inner object and is left
+  alone.
+- **`THAT dst`** (the address of `*this`) becomes `LEA dst, rsp[-72]`.
+
+Over the 138 test programs, 299 of 496 pairs go (−2.7% instructions). The
+rest are calls that weren't inlined and calls through a pointer. Tested in
+`examples/claude/tests/this_fold.cpp` (24 checks).
 
 ## 3. Inlining
 
