@@ -42,8 +42,10 @@ JMPZ 6, rsp[-20]
 - **Not changed:** the JIT (`-jit`, work in progress; it has no `JMPZ`
   either) and `CMDFuncs.h`, which nothing calls.
 
-Conditions made of `&&` or `||` keep `JMPZ`: their code ends with `LAND`,
+Conditions made of `&&` or `||` kept `JMPZ`: their code ended with `LAND`,
 which turns the last value into 0 or 1. So do `while(z)` and `if(!s)`.
+(Since 2026-12-09 `&&` and `||` on top of a condition jump on each
+comparison, see the follow-ups.)
 
 ## Timings
 
@@ -169,7 +171,9 @@ Geometric means of the medians:
   jump-if-true float forms too.
 - **Seen in `cond_jump`'s code:**
   - `&&` and `||` end with `LAND x, y, y`, only to make 0 or 1 before a
-    jump. A condition could jump on each part instead.
+    jump. A condition could jump on each part instead. Done 2026-12-09
+    (TODOFIX #66, `claude/tests/cond_jumps.cpp`): `cond_jump`'s `JMPZ`
+    went from 13 to 6, and its `LAND`s are gone.
   - `LNOT t, s` + `JMPZ t` could be `JMPNZ s`.
   - The condition of `?:` still uses compare + `JMPZ`.
 - **Constants in instructions** (§6.1 step 4).
