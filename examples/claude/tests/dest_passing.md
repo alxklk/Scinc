@@ -180,7 +180,12 @@ Measured against the compiler with everything above:
 
 - **Output:** checks 35–44 (and all others) match g++ in the VM (all
   stages, `-inline=0`, `-inline=0 -rvo=0`), with `-native` and under Node.
-  REGRESSION
+- **Everything else:** as for the change above, all the same: the test
+  programs in all three modes (the usual 2 of 137 differ), the emulators,
+  the t2fc/tvdemo tmux screens and graphic builds. Two tvdemo screenshots
+  first differed by the text cursor: it blinks with a 530 ms phase from
+  start-up, and the 5 s screenshot fell on either side of a phase change.
+  Taken at six delays, both compilers' builds blink the same.
 - **Size with `-inline=0`:** 17,387 → 17,341 instructions over the test
   programs; 10 programs smaller, none bigger. The most: this test (−16),
   `cond_ref.cpp` (−9), `assign_chain.cpp` (−7), `cond_call.cpp` (−5).
