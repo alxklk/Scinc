@@ -11,7 +11,9 @@ Small and simple statically strong typed embeddable interpreted programming lang
 
 Syntactical and semantical subset of C++. Can be embedded in another applications or run by interpreter. Scinc program is correct C++ program and thus can be compiled into native code without changes.
 
-Current VM realization runs on own virtual processor and virtual address space. Speed is about 9-11 host CPU clock cycle per VM opcode. On modern 4.5 GHz desktop CPU it is ~500 million vm opcodes per second. It is enough for realtime audio synthesis, or even for simple realtime sound processing (record from microphone -> FFT -> frequency domain manipulation -> reverse FFT -> playback), there are some examples in examples/sound folder. Performance critical and low level functionality can be developed as external  module (.so or .dll) and dynamically linked at runtime. As an example, see microphone input functionality in external dynamic libs.
+Current VM realization runs on own virtual processor and virtual address space. Speed is about 9-11 host CPU clock cycle per VM opcode. On modern 4.5 GHz desktop CPU it is ~500 million vm opcodes per second. It is enough for realtime audio synthesis, or even for simple realtime sound processing (record from microphone -> FFT -> frequency domain manipulation -> reverse FFT -> playback), there are some examples in examples/sound folder.
+
+`Scinc -native prog.cpp` translates the bytecode to C and compiles it in memory with libtcc (`-native-gcc` uses gcc -O2), falling back to the VM if it can't. A simple integer loop runs about 6 times faster that way. Performance critical and low level functionality can be developed as external  module (.so or .dll) and dynamically linked at runtime. As an example, see microphone input functionality in external dynamic libs.
 
 ## Motivation
 
@@ -30,11 +32,11 @@ Language itself is intended to be reasonably limited subset of C++, moving towar
 
 Name|example|meaning
 ----|-------|----
-`char`|`'a'`, `"12345"`|1 byte character. Single char literal implicitly converted to int, string literal "123456" is stored in constant segment, implicitly terminated with `'\0'` and converted to `char*` pointer to 0th element
+`char`|`'a'`, `"12345"`|1 byte signed character. A character literal `'a'` is a `char`, promoted to `int` in arithmetic as in C++; a string literal "123456" is stored in constant segment, implicitly terminated with `'\0'` and converted to `char*` pointer to 0th element
 `int`|`3`, `0xff`|signed integer, underlying type is default 32 bit signed int
 `float`|`3.14`, `.5f`, `-1.5e+3`|IEEE float. Underlying native type is `double`, so, `sizeof(float)` equals `8` in Scinc
 
-`double` is accepted and is the same as `float`. There are no `long`, `short` or `unsigned` types.
+`double` is accepted and is the same as `float`. `unsigned char` is a byte, 0..255. There are no `long`, `short` or `unsigned int` types. `bool` is a macro for `int`, and `true` and `false` are 1 and 0.
 
 Arrays with compile time known sizes (a literal, a macro, or a `const int` set from a constant expression, `const int N=4; int a[N];`), also multidimensional (`int m[2][3]`), structs, classes, pointers and references can be used to extend types. Struct can contain arrays or other structs, array can contain structs.
 
@@ -47,8 +49,8 @@ Conversions between `int`, `char` and `float` are implicit, as in C: in assignme
 `struct`, `class` correspond to their C++ analogs. For now, there are some limitations:
 * no bit fields
 * members access (`public:`, `private:`, `protected:`) ignored, `const` is ignored too, except `const int N=...;` (also `const float`, `const double`) with a constant initializer: `N` is then a named constant, folded into expressions, usable (an int one) as an array size or a `case` label, and can't be assigned or have its address taken
-* user defined overloaded operators don't support freestanding implementation yet
-* `operator[]` and `operator->` cannot be overloaded for now
+* no inheritance and no virtual functions
+* operators can be overloaded as members or as free functions, `operator[]` included; `operator->` cannot
 
 Function member can be declared as `static` and then called with namespace resolution operator `::`.
 
@@ -71,6 +73,13 @@ Pointer and references are supported, with some (reasonable, from author's sight
  * pointer arithmetic as in C: `p + n`, `n + p`, `p - n`, `p += n`, `p -= n` move by `n` elements, `p - q` counts the elements between two pointers to the same type, and pointers compare with `==`, `!=`, `<`, `>`, `<=`, `>=`. An array stands for the address of its first element (`int* e = arr + 10;`).
  * a cast `malloc` result cannot be assigned directly to an array element indexed by a variable (`a[i]=(int*)malloc(n);` fails), assign it to a local pointer first.
 
+### Not supported yet
+
+* templates and namespaces
+* `do ... while` and `goto`; `for`, `while`, `switch`, `break` and `continue` work
+* `static` local variables: use a global
+* bit fields, `long`, `short`, `unsigned int`
+
 
 ## Preprocessor
 
@@ -92,108 +101,25 @@ It is relatively easy to link function from shared library (.dll on Windows, .so
 
 ## Javascript Backend (experimental)
 
-There is experimental JS backend. VM bytecode is transformed into simplified Javascript and saved into `code.js` file. Web Runtime library ([webRT](webRT) folder content) should be in same folder. Code can be executed in browser by opening [index.html](webRT/index.html).
+There is experimental JS backend. `Scinc -js prog.cpp` transforms the VM bytecode into simplified Javascript and writes:
+
+* `prog.cpp.html`: a self-contained page with the runtime and the program, to open in a browser. The program's output goes to a text area, and lines typed below it are its standard input.
+* `prog.cpp.js`: the program for node.js, `node prog.cpp.js`.
+* `code.js`: the program alone, for the Web Runtime library in the [webRT](webRT) folder: put it next to [index.html](webRT/index.html) and open that.
 
 ## Runtime library
 
-Interpreter has some bindings to native functions, some kind of runtime library. This is not a part of the language and provided as an example. Can (and probably will) be changed in future. Many standard functions are missing, for example `floor()`, `fabs()`, `rand()`, `usleep()`. `malloc()` grows VM memory and `free()` does nothing, so allocate once and reuse.
+Interpreter has some bindings to native functions, some kind of runtime library. This is not a part of the language and provided as an example. Can (and probably will) be changed in future.
 
-Following code can be automatically generated, for latter using on IDE for code completion. Run Scinc -hdr <source.cpp>
+* **Text and files:** `printf`, `snprintf`, `puts`, `gets_s`, `fopen`, `fclose`, `fread`, `fwrite`, `fgets`, `fgetc`, `fputs`, `fprintf`, `fseek`, `ftell`, `fflush`, and `stdin`, `stdout`, `stderr`.
+* **Math:** `sin`, `cos`, `tan`, `atan2`, `sqrt`, `exp`, `pow`.
+* **Memory:** `malloc`, `free`, `memcpy`, `memset`, `memmove`. `malloc()` grows VM memory and `free()` does nothing, so allocate once and reuse.
+* **Time:** `Time()` gives the seconds since the start, and `Wait(seconds)` sleeps.
+* **Graphics, windows, input:** `#include "graphics.h"` gives the `Graph` class, with drawing in the manner of SVG paths (`M`, `L`, `C`, `Q`, `A`, `fill1`, `stroke`, gradients), render targets, fonts and image output. `ws.h` adds windows (`CreateWindow`, `Present`), and there are mouse and keyboard functions (`GetMouseState`, `GetKeyEvent`, `KeyPressed`).
+* **Sound:** `#include "sound.h"` gives the `CSound` class: `snd_out`, `snd_bufhealth`, `Poll`.
 
-```c++
-// Predefined macros
+Many standard functions are missing, for example `floor()`, `fabs()`, `fmod()`, `log()`, `atan()`, `asin()`, `acos()`, `abs()`, `rand()`, `strlen()`, `usleep()`; they are easy to write in Scinc itself.
 
-#define Present() __builtin_interrupt ( 10 )
-#define __SCINC__
-#define bool int
-#define exit(x) __builtin_finish ( x )
-#define false 0
-#define true 1
+`Scinc -hdr prog.cpp` writes the exact declarations of all native functions, classes and predefined macros available to that program into `00out.h`, for an IDE's code completion. Run it on a program that includes `graphics.h`, `sound.h` and `ws.h` to get them all.
 
-// Graphics with SVG 'path d="..."'-like semantics
-// available if "graphics.h" is included
-class Graph
-{
-	// Move to x,y
-	void M(float,float);
-	// Relative move to x,y
-	void m(float,float);
-	// Line to x,y
-	void L(float,float);
-	// Relative line to x,y
-	void l(float,float);
-	void pl(float,float);
-	void pm(float,float);
-	// Close shape
-	void close();
-	// Clear shape
-	void clear();
-	// Cubic Bezier curve
-	void C(float,float,float,float,float,float);
-	// Relative cubic Bezier curve
-	void c(float,float,float,float,float,float);
-	// Quadratic Bezier curve
-	void Q(float,float,float,float);
-	// Relative quadratic Bezier curve
-	void q(float,float,float,float);
-	// fill with nonzero rule
-	void fill1();
-	// fill with even-odd rule
-	void fill2();
-	// stroke contour
-	void stroke();
-	// finalize shape before filling or stroking
-	void fin();
-	// set color
-	void rgba(float,float,float,float);
-	void rgb(float,float,float);
-	void gray(float);
-	void alpha(float);
-	// set stroke width
-	void width(float,float);
-	void graddef(float);
-	void gradend();
-	void gradstop(float,float,float,float,float);
-	void gradient(float);
-	void graduse(float);
-	void g_0(float,float);
-	void g_x(float,float);
-	void g_y(float,float);
-	void t_0(float,float);
-	void t_x(float,float);
-	void t_y(float,float);
-	// 
-	void next();
-};
-
-inline int glyph(int);
-inline int gtext(char*);
-inline int GC(char*);
-inline void PutPixel(int,int,int);
-inline int GetPixel(int,int);
-
-// 
-inline void Interrupt();
-inline float Time();
-// IO
-inline int printf(char*,...);
-inline int snprintf(char*,int,char*,...);
-inline int puts(char*);
-inline int stext(char*,int,int,int);
-// math
-inline float sin(float);
-inline float cos(float);
-inline float sqrt(float);
-// User interaction
-inline void GetMouseState(int&,int&,int&);
-inline int SetMouseCapture(int);    // 1: hide the pointer, keep it in the window; returns 1 if captured
-inline int GetMouseMotion(int&,int&); // the movement since the last call, in screen pixels; returns 1 while captured
-inline int GetKeyEvent(int&,int&);
-inline int KeyPressed(int);
-// sound
-inline int snd_add(int);
-inline void snd_data(int,int,float,float);
-inline void snd_out(float,float);
-inline void snd_play(int);
-```
 For information about VM and interpreter internals, see [Bytecode.md](Bytecode.md)
