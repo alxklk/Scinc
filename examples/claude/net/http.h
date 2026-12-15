@@ -4,7 +4,11 @@
 //  - included from a Scinc program (__SCINC__ defined) every entry becomes a
 //    [[scinc::dynlink]] declaration resolved from http_dl.so;
 //  - included from http_dl.cpp (native build) every entry becomes an exported
-//    "<name>_wrapper" that unpacks the Scinc arguments via ScincBoundCall.
+//    "<name>_wrapper" that unpacks the Scinc arguments via ScincBoundCall,
+//    and the exported function itself;
+//  - included from a program built natively by b_g.sh (__SCINC_NATIVE__)
+//    every entry is a plain declaration (g++ ignores the attribute), which
+//    links against the function in http_dl.so.
 //
 // Requests run on a background thread, so a render loop never blocks:
 //
@@ -31,7 +35,7 @@
 #ifndef HTTP_H
 #define HTTP_H
 
-#ifdef __SCINC__
+#if defined(__SCINC__) || defined(__SCINC_NATIVE__)
 
 // The library is looked up relative to the Scinc program's folder; a program
 // elsewhere names it before including this file, e.g.
@@ -47,7 +51,8 @@
 
 #else  // native side (compiled into http_dl.so by http_dl.cpp)
 
-#define WRAP(rettype, name, args, ...) extern "C" EXPORT int name##_wrapper(ScincVM* s, void*){ScincBoundCall(s,+[]args ->rettype __VA_ARGS__);return 0;}
+#define WRAP(rettype, name, args, ...) EXPORT rettype name args __VA_ARGS__ \
+    extern "C" EXPORT int name##_wrapper(ScincVM* s, void*){ScincBoundCall(s,+[]args ->rettype __VA_ARGS__);return 0;}
 
 #endif
 

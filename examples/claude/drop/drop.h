@@ -4,7 +4,11 @@
 //  - included from a Scinc program (__SCINC__ defined) every entry becomes a
 //    [[scinc::dynlink]] declaration resolved from drop_dl.so;
 //  - included from drop_dl.cpp (native build) every entry becomes an exported
-//    "<name>_wrapper" that unpacks the Scinc arguments via ScincBoundCall.
+//    "<name>_wrapper" that unpacks the Scinc arguments via ScincBoundCall,
+//    and the exported function itself;
+//  - included from a program built natively by b_g.sh (__SCINC_NATIVE__)
+//    every entry is a plain declaration (g++ ignores the attribute), which
+//    links against the function in drop_dl.so.
 //
 //   DropInit();                       // once, after the window exists
 //   ... every frame:
@@ -36,7 +40,7 @@
 // cross-origin requests.
 #ifndef DROP_H
 #define DROP_H
-#ifdef __SCINC__
+#if defined(__SCINC__) || defined(__SCINC_NATIVE__)
 // The library is looked up relative to the Scinc program's folder; a program
 // elsewhere names it before including this file, e.g.
 //   #define DROP_DL "../drop/drop_dl"
@@ -51,7 +55,8 @@
 #define DROP_TEXT 3
 #define DROP_DATA 4
 #else  // native side (compiled into drop_dl.so by drop_dl.cpp)
-#define WRAP(rettype, name, args, ...) extern "C" EXPORT int name##_wrapper(ScincVM* s, void*){ScincBoundCall(s,+[]args ->rettype __VA_ARGS__);return 0;}
+#define WRAP(rettype, name, args, ...) EXPORT rettype name args __VA_ARGS__ \
+    extern "C" EXPORT int name##_wrapper(ScincVM* s, void*){ScincBoundCall(s,+[]args ->rettype __VA_ARGS__);return 0;}
 #endif
 // Makes the program's window a drop target; 1 if drops can arrive.
 WRAP(int, DropInit,     (), {return drop_init();})

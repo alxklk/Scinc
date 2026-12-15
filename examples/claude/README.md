@@ -54,6 +54,7 @@ says what each shows.
 | `soft_stroke.cpp` | Soft strokes `width(w, h)` in a table of w by h, with how many canvas strokes the page uses for each |
 | `soft_fill.cpp` | Soft-edged fills, `width(w, h)` then `fill2`, in the same table, beside `fill1` (which ignores `width`) |
 | `circles.cpp` | `Circle(x, y, r, w, a, col)`, the soft ring, in a table of r by (w, a), translucent overlaps and ophiura-like dots |
+| `graph_methods.cpp` | Every `Graph` method, drawn without a window into PNGs, with path measurements printed and an MPEG written: compares two builds (VM, native) byte for byte |
 | `dynlink_js.cpp` | `[[scinc::dynlink]]` functions in the JS backend, from `dynlink_js.js`: every argument and result kind, structs, a library's own state and `init()`, a call that suspends the page (JS only) |
 | `files_js.cpp` | stdio files (`fopen`, `fgets`, `fread`, `fwrite`, `fprintf`, `fseek`, ...) with the VM, under Node and in a page, where read-only files are embedded and written ones are kept in the browser between visits |
 | `scgl_js.cpp` | The OpenGL functions of `opengl/scgl.h` as numbers: flat shading, lights, fog, textures, display lists, wide lines, vertex arrays and a GLSL 1.20 shader, each drawn into a float framebuffer and read back; the VM (`scgl_dl.so`) and the page (`scgl_dl.js`, WebGL 2) print the same lines |
